@@ -16,6 +16,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.View
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.SeekBar
@@ -56,6 +57,9 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         engine = AutomationEngine.getInstance(this)
+        if (intent?.getBooleanExtra(EXTRA_USER_OPENED_SETTINGS, false) == true) {
+            engine.markUserOpenedSettings()
+        }
         binding.tvAppTitle.text = "散步趣助手"
         binding.tvAppVersionBadge.text = "v${com.linewalk.autoad.BuildConfig.VERSION_NAME}"
         setupTaskCheckboxes()
@@ -65,12 +69,28 @@ class MainActivity : AppCompatActivity() {
         checkAppUpdateOnLaunch()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_USER_OPENED_SETTINGS, false)) {
+            engine.markUserOpenedSettings()
+        }
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (::engine.isInitialized) {
+            engine.markUserInteractedWithSettings()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         isForegroundVisible = true
         syncTaskCheckboxesFromConfig()
         syncRuntimeControlsFromConfig()
         refreshPermissionStatus()
+        syncActivityKeepScreenOn(engine.uiStatus.value)
         engine.onMainActivityResumedWhileRunning()
     }
 
@@ -295,6 +315,7 @@ class MainActivity : AppCompatActivity() {
             val launchGameIntent = packageManager.getLaunchIntentForPackage("com.linecorp.LGWKTW")
                 ?: packageManager.getLaunchIntentForPackage("com.linecorp.LGWALK")
             if (launchGameIntent != null) {
+                launchGameIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 startActivity(launchGameIntent)
             } else {
                 Toast.makeText(
@@ -411,11 +432,20 @@ class MainActivity : AppCompatActivity() {
                 launch {
                     engine.uiStatus.collectLatest { status ->
                         latestUiStatus = status
+                        syncActivityKeepScreenOn(status)
                         renderLiveLogs(status)
                         refreshPermissionStatus()
                     }
                 }
             }
+        }
+    }
+
+    private fun syncActivityKeepScreenOn(status: EngineUiStatus) {
+        if (FloatingOverlayService.shouldKeepScreenOn(status)) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
@@ -478,6 +508,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        const val EXTRA_USER_OPENED_SETTINGS = "extra_user_opened_settings"
+
         @Volatile
         var isForegroundVisible: Boolean = false
             internal set

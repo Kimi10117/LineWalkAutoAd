@@ -1,13 +1,41 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
-- 版本名稱：v1.15.97
-- 版本代碼：versionCode 130, versionName "1.15.97"
+- 版本名稱：v1.15.98
+- 版本代碼：versionCode 131, versionName "1.15.98"
 - 發布類型：正式版本 (Release)
 
 ---
 
 ## 概述
+LineWalkAutoAd v1.15.98 針對 Flip 5 (`SM-F731N`，Android 17) 實機回傳之 `v1.15.97` 診斷日誌，根治掛機途中發生「畫面停在《散步趣助手》設定主畫面」與「10 分鐘無操作自動鎖屏進入 AOD 待機卡死」兩大中斷根因：為懸浮控制窗與主畫面動態掛載系統 `FLAG_KEEP_SCREEN_ON`（僅於巡邏運行且非鎖屏待機期間啟用），並將原先僅限 `AD_WATCHING` 3.5 秒內觸發的助手頁自動拉回機制擴展至全狀態（自動返回 5 秒內極速恢復 + 遊戲異常退出/任務露出導致無人操作停留滿 15 秒自動拉回），同時藉由 `MainActivity.onUserInteraction()` 與通知欄點擊旗標保留 60 秒使用者設定保護寬限期，兼顧無人值守自動復原與手動調整設定體驗。
+
+---
+
+## 本次重點更新 (v1.15.98)
+
+### 1. 巡邏運行期間動態螢幕常亮防休眠 (`FloatingOverlayService` / `MainActivity`)
+- **懸浮控制窗動態 `FLAG_KEEP_SCREEN_ON`**：實機日誌於 `15:16:30->15:26:31`、`16:06:27->16:16:28` 與 `16:53:01->17:03:02` 均在停留助手頁滿 10 分鐘後因系統休眠鎖屏（`DEVICE_LOCKED_OR_NON_INTERACTIVE` -> `com.samsung.android.app.aodservice`）被迫中止；於 `FloatingOverlayService` 新增 `shouldKeepScreenOn` 與 `syncKeepScreenOnFlag`，只要 `isRunning == true` 且非鎖屏/AOD 待機狀態即對懸浮窗掛載 `FLAG_KEEP_SCREEN_ON`，停止巡邏或進入鎖屏待機時立即釋放以免耗電。
+- **`MainActivity` 視窗常亮同步與通知欄意圖標記**：`MainActivity` 透過 `syncActivityKeepScreenOn` 同步依 `uiStatus` 套用／清除 `FLAG_KEEP_SCREEN_ON`；啟動《LINE 散步趣》新增 `Intent.FLAG_ACTIVITY_NEW_TASK`；懸浮窗常駐通知點擊開啟 `MainActivity` 時帶入 `EXTRA_USER_OPENED_SETTINGS`，正確識別使用者主動開啟設定畫面。
+
+### 2. 全狀態《散步趣助手》前景自動拉回與 60 秒互動保護 (`AutomationEngine` / `MainActivity`)
+- **消除原僅限 `AD_WATCHING` 且 3.5 秒內恢復之盲區**：`v1.15.97` 實機 4 次落入 `com.linewalk.autoad` 均發生於 `IN_GAME_SCAN`（包含商店返回 pop 回助手頁與遊戲異常退出暴露主設定頁），導致 `助手頁自動拉回=0` 永久暫停；新版將自動返回極速拉回（`SELF_FG_AUTO_BACK_FAST_WINDOW_MS = 5,000ms`）擴展至所有運行狀態，並針對無自動返回紀錄之遊戲崩潰／背景露出情形加入無人操作 15 秒逾時自動拉回（`SELF_FG_UNATTENDED_RECOVER_DELAY_MS = 15_000ms`）。
+- **使用者意圖與設定互動保護**：新增 `MainActivity.onUserInteraction()` 呼叫 `engine.markUserInteractedWithSettings()`，與 `markUserOpenedSettings()` 及 `recordSettingChange()` 共同維護 60 秒保護寬限期（`SELF_FG_USER_SETTINGS_GRACE_MS = 60_000ms`），使用者點開或正在操作設定期間絕不強行切回遊戲；若完全無互動超過 60 秒則自動恢復巡邏。
+- **防死循環斷路器與診斷補強**：60 秒視窗內最多允許連續自動拉回 3 次（`SELF_FG_MAX_RECOVERS_PER_WINDOW = 3`），《LINE 散步趣》穩定於前景滿 10 秒自動重置計數器，達上限則進入安全冷卻暫停並記錄日誌；`onMainActivityResumedWhileRunning()` 新增記錄 `state`、`phase`、`距自動返回`、`距遊戲前景` 與 `主動開啟` 上下文。
+- **修訂重設邊界避免誤清設定保護**：確保 `resetClickCircuitBreaker()` 僅重設重複點擊計數，將助手頁自動拉回與使用者設定保護狀態移至 `start()`／`stop()` 管理，避免進入 `AD_WATCHING` 時誤清 `lastUserOpenedSettingsMs`。
+
+### 3. 驗證結果
+- 新增 `V1_15_98SimulationTest`（5 項 Robolectric 模擬與單元測試：`FloatingOverlayService`／`MainActivity` `FLAG_KEEP_SCREEN_ON` 隨運行與鎖屏待機動態切換、`IN_GAME_SCAN` 自動返回 5 秒內極速拉回、遊戲意外退出無人操作 15 秒自動拉回與 60 秒互動保護寬限、60 秒 3 次斷路器上限與穩定前景 10 秒重設、`onMainActivityResumedWhileRunning` 診斷日誌格式與通知欄 `EXTRA_USER_OPENED_SETTINGS`）。
+- 通過 `--tests "com.linewalk.autoad.test.v1159*" --tests "com.linewalk.autoad.test.v1158*" --tests "com.linewalk.autoad.util.UpdateCheckerTest" --rerun-tasks` 目標回歸測試集（共 **20 個測試類別 `V1_15_80SimulationTest` 至 `V1_15_98SimulationTest` 與 `UpdateCheckerTest`，合計 87 項測試全數通過**，`failures = 0`、`errors = 0`、`skipped = 0`；註：為目標回歸測試集而非未過濾全量測試集，早期 `m1`／`tier1`／`tier2` 舊版里程碑測試未納入）、`stress_harness_m1.py`／`stress_harness_m2.py`／`stress_harness_m3.py` Python 壓力測試（全部 `exit code 0`）以及 `:app:assembleRelease` 正式版 APK 建置（尚未於實機環境完成 `v1.15.98` 長時驗證）。
+
+---
+
+## 歷史版本資訊 (v1.15.97)
+- 版本名稱：v1.15.97
+- 版本代碼：versionCode 130, versionName "1.15.97"
+- 發布類型：正式版本 (Release)
+
+### 概述 (v1.15.97)
 LineWalkAutoAd v1.15.97 基於 Flip 5 (`SM-F731N`，兩段長時測試累計完成 206 則廣告、0 次鎖屏誤判、0 次禮物盒無限迴圈) 與 S24FE (`SM-S7210`，累計完成 127 則廣告、Level 3 多工卡片精準滑除於 Android 17 上多次成功脫困) 實機回傳之 `v1.15.96` 診斷日誌，進一步消除殘餘高頻逾時與誤觸：將有效倒數保護延伸涵蓋 `Close in N`／`Reward in N`（無 `s` 尾綴）並豁免未停滯倒數跨過 48 秒硬截斷上限，防止 54–56 秒獎勵廣告在發放前一刻遭誤殺；將 Facebook／Meta 廣告 (`com.facebook.katana`) 之 Step 4C 視覺掃描延後至 32 秒以根除數十次 13–19 秒誤開瀏覽器，同步於 Meta Web Preview (Step 4D) 放行早期視覺黑名單解鎖並為 Step 8B Skip 後卡死落地頁補齊 `forceEscapeAdPackage = true` 提前脫困；將 `OCR-角落[X]` 重複封鎖歷史與前階段 `Skip`/`▶|` 徹底隔離，解決 27 次首點即遭誤封；並新增 `Next Ad ->` 換卡清除歷史與限額 +15 秒寬限（總計上限 +20 秒）、非 Sponsored 狀態列 `y < 3.6%` 左上角幾何 X 防護，以及 Level 3 多工摘要優先顯示遊戲名稱。
 
 ---

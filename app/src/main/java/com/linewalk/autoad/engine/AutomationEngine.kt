@@ -186,9 +186,14 @@ class AutomationEngine private constructor(private val context: Context) {
     internal var missionOpenCycleCount = 0
     internal var receiveGiftDialogCloseAttempts = 0
     private val missionClaimPointCounts = mutableMapOf<android.graphics.Point, Int>()
-    private var lastUserOpenedSettingsMs: Long = 0L
-    private var selfFgAutoRecoverCount: Int = 0
-    private var selfFgAutoRecoverWindowStartMs: Long = 0L
+    internal var lastUserOpenedSettingsMs: Long = 0L
+    internal var lastUserSettingsInteractionMs: Long = 0L
+    internal var selfFgEnteredAtMs: Long = 0L
+    internal var selfFgAutoRecoverCount: Int = 0
+    internal var selfFgAutoRecoverWindowStartMs: Long = 0L
+    internal var selfFgLastRecoverTimeMs: Long = 0L
+    private var lastGameForegroundTimeMs: Long = 0L
+    private var lastSelfFgBreakerLogMs: Long = 0L
     internal var selfFgAutoRecoverTotalCount: Int = 0
     internal var level3RecentsKillCount = 0
     var isReceiveGiftCompleted = false
@@ -365,8 +370,13 @@ class AutomationEngine private constructor(private val context: Context) {
         lastSelfForegroundLogMs = 0L
         lastLockscreenStandbyLogMs = 0L
         lastLockscreenStandbyTimeMs = 0L
+        selfFgEnteredAtMs = 0L
         selfFgAutoRecoverCount = 0
         selfFgAutoRecoverWindowStartMs = 0L
+        selfFgLastRecoverTimeMs = 0L
+        lastSelfFgBreakerLogMs = 0L
+        lastUserOpenedSettingsMs = 0L
+        lastUserSettingsInteractionMs = 0L
         receiveGiftDialogCloseAttempts = 0
         missionClaimPointCounts.clear()
         lastRawLogMessage = null
@@ -468,6 +478,14 @@ class AutomationEngine private constructor(private val context: Context) {
         inGameLinePromoRetryCount = 0
         lastLockscreenStandbyLogMs = 0L
         lastLockscreenStandbyTimeMs = 0L
+        selfFgEnteredAtMs = 0L
+        selfFgAutoRecoverCount = 0
+        selfFgAutoRecoverWindowStartMs = 0L
+        selfFgLastRecoverTimeMs = 0L
+        lastSelfFgBreakerLogMs = 0L
+        lastSelfForegroundLogMs = 0L
+        lastUserOpenedSettingsMs = 0L
+        lastUserSettingsInteractionMs = 0L
         _uiStatus.value = _uiStatus.value.copy(
             isRunning = false,
             state = EngineState.IDLE,
@@ -493,26 +511,44 @@ class AutomationEngine private constructor(private val context: Context) {
      * 記錄使用者或介面對設定項目之變更（含變更時巡邏是否運行中），協助後續診斷追蹤。
      */
     fun recordSettingChange(settingName: String, newValue: String) {
+        markUserInteractedWithSettings()
         val runState = if (_uiStatus.value.isRunning) "運行中" else "待命"
         appendLog("[設定] 「$settingName」已設為：$newValue（狀態=$runState）")
     }
 
     /**
-     * 標記使用者主動點擊懸浮窗設定鈕進入《散步趣助手》主畫面，避免被誤判為廣告返回意外落入而強制切回遊戲。
+     * 標記使用者主動點擊懸浮窗設定鈕或通知欄進入《散步趣助手》主畫面，避免被誤判為意外落入而強制切回遊戲。
      */
     fun markUserOpenedSettings() {
         lastUserOpenedSettingsMs = System.currentTimeMillis()
     }
 
     /**
-     * 當巡邏運行期間《散步趣助手》主設定畫面回到前景時，記錄防護通知供日誌追溯。
+     * 標記使用者於《散步趣助手》主畫面有實際操作互動（觸控/按鈕/調整設定），延長設定保護寬限期。
+     */
+    fun markUserInteractedWithSettings() {
+        lastUserSettingsInteractionMs = System.currentTimeMillis()
+    }
+
+    /**
+     * 當巡邏運行期間《散步趣助手》主設定畫面回到前景時，記錄防護通知與上下文供日誌追溯。
      */
     fun onMainActivityResumedWhileRunning() {
         if (!_uiStatus.value.isRunning) return
         val now = System.currentTimeMillis()
+        if (selfFgEnteredAtMs == 0L) {
+            selfFgEnteredAtMs = now
+        }
+        val stateName = _uiStatus.value.state.name
+        val phaseName = currentPhase.name
+        val svc = AutoAdAccessibilityService.instance.value
+        val lastBackMs = svc?.getLastBackActionTimeMs() ?: 0L
+        val msSinceBackText = if (lastBackMs > 0L) "${(now - lastBackMs).coerceAtLeast(0L)}ms" else "none"
+        val msSinceGameText = if (lastGameForegroundTimeMs > 0L) "${(now - lastGameForegroundTimeMs).coerceAtLeast(0L)}ms" else "none"
+        val userOpened = lastUserOpenedSettingsMs > 0L && now - lastUserOpenedSettingsMs < SELF_FG_USER_SETTINGS_GRACE_MS
         if (now - lastSelfForegroundLogMs >= 5000L) {
             lastSelfForegroundLogMs = now
-            appendLog("[防護] 偵測到《散步趣助手》設定主畫面回到前景（巡邏運行中），已暫停手勢點擊以防誤觸設定")
+            appendLog("[防護] 偵測到《散步趣助手》設定主畫面回到前景（巡邏運行中 | state=$stateName, phase=$phaseName, 距自動返回=$msSinceBackText, 距遊戲前景=$msSinceGameText, 主動開啟=$userOpened），已暫停手勢點擊以防誤觸設定")
         }
     }
 
@@ -564,6 +600,7 @@ class AutomationEngine private constructor(private val context: Context) {
         nonGameScreenTicks = 0
         nonMainScreenIdleTicks = 0
         consecutiveWatchdogTimeouts = 0
+        selfFgEnteredAtMs = 0L
         adCloserHandler.clearAdSessionTimer()
         val now = System.currentTimeMillis()
         lastLockscreenStandbyTimeMs = now
@@ -596,6 +633,13 @@ class AutomationEngine private constructor(private val context: Context) {
             return
         }
         if (AppConfig.isGamePackage(fgPkg)) {
+            val nowGame = System.currentTimeMillis()
+            lastGameForegroundTimeMs = nowGame
+            selfFgEnteredAtMs = 0L
+            if (selfFgLastRecoverTimeMs > 0L && nowGame - selfFgLastRecoverTimeMs >= SELF_FG_STABLE_GAME_RESET_MS) {
+                selfFgAutoRecoverCount = 0
+                selfFgLastRecoverTimeMs = 0L
+            }
             lastActiveGamePackage = fgPkg
             if (config.lastDetectedGamePackage != fgPkg) {
                 config.lastDetectedGamePackage = fgPkg
@@ -662,19 +706,39 @@ class AutomationEngine private constructor(private val context: Context) {
         } else if (!guardDecision.regularClicksAllowed) {
             if (fgPkg == context.packageName) {
                 val now = System.currentTimeMillis()
-                val msSinceAutoBack = now - service.getLastBackActionTimeMs()
-                val userRecentlyOpenedSettings = lastUserOpenedSettingsMs > 0L && now - lastUserOpenedSettingsMs <= 10_000L
-                if (currentState == EngineState.AD_WATCHING && !userRecentlyOpenedSettings && msSinceAutoBack in 0L..3500L) {
-                    if (selfFgAutoRecoverWindowStartMs == 0L || now - selfFgAutoRecoverWindowStartMs > 30_000L) {
+                if (selfFgEnteredAtMs == 0L) {
+                    selfFgEnteredAtMs = now
+                }
+                val msInSelfFg = (now - selfFgEnteredAtMs).coerceAtLeast(0L)
+                val lastBackMs = service.getLastBackActionTimeMs()
+                val msSinceAutoBack = if (lastBackMs > 0L) now - lastBackMs else Long.MAX_VALUE
+                val userRecentlyOpenedSettings = lastUserOpenedSettingsMs > 0L && now - lastUserOpenedSettingsMs < SELF_FG_USER_SETTINGS_GRACE_MS
+                val userRecentlyInteracted = lastUserSettingsInteractionMs > 0L && now - lastUserSettingsInteractionMs < SELF_FG_USER_SETTINGS_GRACE_MS
+                val hasRecentUserIntent = userRecentlyOpenedSettings || userRecentlyInteracted
+                val isAutoBackFastRecover = !hasRecentUserIntent && msSinceAutoBack in 0L..SELF_FG_AUTO_BACK_FAST_WINDOW_MS
+                val isUnattendedRecover = !hasRecentUserIntent && msInSelfFg >= SELF_FG_UNATTENDED_RECOVER_DELAY_MS
+
+                if (isAutoBackFastRecover || isUnattendedRecover) {
+                    if (selfFgAutoRecoverWindowStartMs == 0L || now - selfFgAutoRecoverWindowStartMs > SELF_FG_RECOVER_WINDOW_MS) {
                         selfFgAutoRecoverWindowStartMs = now
                         selfFgAutoRecoverCount = 0
                     }
-                    if (selfFgAutoRecoverCount < 2) {
+                    if (selfFgAutoRecoverCount < SELF_FG_MAX_RECOVERS_PER_WINDOW) {
                         selfFgAutoRecoverCount++
                         selfFgAutoRecoverTotalCount++
-                        appendLog("[防護] 廣告返回鍵意外退回《散步趣助手》主畫面 (距上次自動返回 ${msSinceAutoBack}ms，第 $selfFgAutoRecoverCount 次)，自動喚醒《LINE 散步趣》繼續巡邏！")
-                        bringGameToFrontAndRestore(service, preserveWatchingState = false, restoreReason = "廣告返回意外落入助手主畫面恢復")
+                        selfFgLastRecoverTimeMs = now
+                        selfFgEnteredAtMs = 0L
+                        val reasonLabel = if (isAutoBackFastRecover) {
+                            "自動返回意外退回助手頁 (state=${currentState.name}, 距返回=${msSinceAutoBack}ms)"
+                        } else {
+                            "無人操作停留助手頁逾時 (state=${currentState.name}, 停留=${msInSelfFg / 1000L}s)"
+                        }
+                        appendLog("[防護] 偵測到$reasonLabel（第 $selfFgAutoRecoverCount/$SELF_FG_MAX_RECOVERS_PER_WINDOW 次），自動喚醒《LINE 散步趣》繼續巡邏！")
+                        bringGameToFrontAndRestore(service, preserveWatchingState = false, restoreReason = "助手主畫面自動拉回恢復")
                         return
+                    } else if (now - lastSelfFgBreakerLogMs >= 15_000L) {
+                        lastSelfFgBreakerLogMs = now
+                        appendLog("[防護] 60 秒內已連續自動拉回《LINE 散步趣》達 $SELF_FG_MAX_RECOVERS_PER_WINDOW 次仍退回助手頁，進入安全冷卻暫停以防迴圈")
                     }
                 }
                 if (now - lastSelfForegroundLogMs >= 8000L) {
@@ -688,6 +752,7 @@ class AutomationEngine private constructor(private val context: Context) {
             return
         } else {
             externalAppTicks = 0
+            selfFgEnteredAtMs = 0L
             lastSelfForegroundLogMs = 0L
             legitSkipRedirectPkg = null
             legitSkipRedirectStartMs = 0L
@@ -4724,6 +4789,12 @@ class AutomationEngine private constructor(private val context: Context) {
         const val NON_MAIN_IDLE_FALLBACK_TICKS = 6       // 降級主畫面重測門檻 (6 Tick ~ 3s)
         const val NON_MAIN_IDLE_ADVANCE_TICKS = 15       // 非主畫面空轉強制換頁門檻 (15 Tick ~ 7.5s)
         const val NON_MAIN_IDLE_SAFETY_BACK_TICKS = 20   // 未知畫面安全返回門檻 (20 Tick ~ 10s)
+        internal const val SELF_FG_AUTO_BACK_FAST_WINDOW_MS = 5_000L
+        internal const val SELF_FG_UNATTENDED_RECOVER_DELAY_MS = 15_000L
+        internal const val SELF_FG_USER_SETTINGS_GRACE_MS = 60_000L
+        internal const val SELF_FG_RECOVER_WINDOW_MS = 60_000L
+        internal const val SELF_FG_MAX_RECOVERS_PER_WINDOW = 3
+        internal const val SELF_FG_STABLE_GAME_RESET_MS = 10_000L
 
         @Volatile
         private var INSTANCE: AutomationEngine? = null

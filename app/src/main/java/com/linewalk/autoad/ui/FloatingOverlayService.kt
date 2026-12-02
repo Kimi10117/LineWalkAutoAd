@@ -546,6 +546,7 @@ class FloatingOverlayService : Service() {
         var wasRunning = false
         serviceScope.launch {
             engine.uiStatus.collectLatest { status ->
+                syncKeepScreenOnFlag(shouldKeepScreenOn(status))
                 if (status.isRunning && !wasRunning) {
                     setCollapsedState(true)
                 }
@@ -616,6 +617,25 @@ class FloatingOverlayService : Service() {
         } catch (_: Exception) {}
     }
 
+    /**
+     * 動態同步懸浮窗 FLAG_KEEP_SCREEN_ON：巡邏運行中且非鎖屏待機時保持螢幕常亮，停止或鎖屏時立即釋放以節省電力。
+     */
+    internal fun syncKeepScreenOnFlag(keepOn: Boolean) {
+        val v = rootView ?: return
+        val lp = layoutParams ?: return
+        val desiredFlags = if (keepOn) {
+            lp.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        } else {
+            lp.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+        }
+        if (desiredFlags != lp.flags) {
+            lp.flags = desiredFlags
+            try {
+                windowManager.updateViewLayout(v, lp)
+            } catch (_: Exception) {}
+        }
+    }
+
     private fun startForegroundNotification() {
         val channelId = "line_walk_auto_ad_overlay"
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -628,10 +648,14 @@ class FloatingOverlayService : Service() {
             nm.createNotificationChannel(channel)
         }
 
+        val mainIntent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(MainActivity.EXTRA_USER_OPENED_SETTINGS, true)
+        }
         val openMainIntent = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java),
+            mainIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
@@ -658,6 +682,16 @@ class FloatingOverlayService : Service() {
 
         fun isInsideOverlay(x: Int, y: Int): Boolean {
             return !overlayScreenBounds.isEmpty && overlayScreenBounds.contains(x, y)
+        }
+
+        internal fun isLockscreenStandbyStatus(status: com.linewalk.autoad.engine.EngineUiStatus): Boolean {
+            return status.statusDetail.contains("螢幕鎖定") ||
+                status.overlaySafeDetail.contains("螢幕鎖定") ||
+                status.statusDetail.contains("AOD")
+        }
+
+        internal fun shouldKeepScreenOn(status: com.linewalk.autoad.engine.EngineUiStatus): Boolean {
+            return status.isRunning && !isLockscreenStandbyStatus(status)
         }
 
         /** 若目標點擊座標剛好被使用者拖曳的懸浮窗蓋住，設定 FLAG_NOT_TOUCHABLE 並暫時隱藏懸浮窗，確保手勢 100% 直達底層遊戲 */
