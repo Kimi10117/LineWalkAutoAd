@@ -1,6 +1,46 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
+- 版本名稱：v1.15.97
+- 版本代碼：versionCode 130, versionName "1.15.97"
+- 發布類型：正式版本 (Release)
+
+---
+
+## 概述
+LineWalkAutoAd v1.15.97 基於 Flip 5 (`SM-F731N`，兩段長時測試累計完成 206 則廣告、0 次鎖屏誤判、0 次禮物盒無限迴圈) 與 S24FE (`SM-S7210`，累計完成 127 則廣告、Level 3 多工卡片精準滑除於 Android 17 上多次成功脫困) 實機回傳之 `v1.15.96` 診斷日誌，進一步消除殘餘高頻逾時與誤觸：將有效倒數保護延伸涵蓋 `Close in N`／`Reward in N`（無 `s` 尾綴）並豁免未停滯倒數跨過 48 秒硬截斷上限，防止 54–56 秒獎勵廣告在發放前一刻遭誤殺；將 Facebook／Meta 廣告 (`com.facebook.katana`) 之 Step 4C 視覺掃描延後至 32 秒以根除數十次 13–19 秒誤開瀏覽器，同步於 Meta Web Preview (Step 4D) 放行早期視覺黑名單解鎖並為 Step 8B Skip 後卡死落地頁補齊 `forceEscapeAdPackage = true` 提前脫困；將 `OCR-角落[X]` 重複封鎖歷史與前階段 `Skip`/`▶|` 徹底隔離，解決 27 次首點即遭誤封；並新增 `Next Ad ->` 換卡清除歷史與限額 +15 秒寬限（總計上限 +20 秒）、非 Sponsored 狀態列 `y < 3.6%` 左上角幾何 X 防護，以及 Level 3 多工摘要優先顯示遊戲名稱。
+
+---
+
+## 本次重點更新 (v1.15.97)
+
+### 1. 補強 `Close in N` / `Reward in N` 倒數辨識與 48 秒保護期豁免 (`OcrRecognizer` / `AdCloserHandler`)
+- **無 `s` 尾綴英文倒數正則 (`COUNTDOWN_REGEX`)**：新增 `(?:close|skip|reward)\s+in\s+(\d{1,2})\b`，確保如 `Close in 4`（Audi Q3）、`Skip in 3`、`Reward in 5 seconds`（MediaTek）皆穩定辨識為高可信關鍵字倒數 (`kw(...)`)。
+- **未停滯活躍倒數延長保護至 `maxAdWaitSeconds - 2`**：於 Step 3B 新增 `isActiveVerifiedCountdown` 條件——若為 `2..15` 秒且尚未停滯（`staleCountdownTicks < 6`）的關鍵字或獎勵倒數膠囊，截斷門檻由固定 48 秒放寬至 `maxAdWaitSeconds - 2`（例如 65 秒設定放寬至 63 秒），徹底杜絕第 54–56 秒倒數尚未領獎卻提早觸發 `END_CARD_BACK_SWALLOWED` 被強制重開損失獎勵；停滯超過 6 tick 之凍結倒數仍立即恢復原截斷脫困。
+
+### 2. 優化 Meta (`com.facebook.katana`) 視覺延遲、Web Preview 解鎖與 Skip 後逃脫 (`AdCloserHandler`)
+- **Facebook / Meta 容器 Step 4C 延後至 32 秒**：實機 `v1.15.96` 日誌顯示高達 57 次於 `12s..19s` 過早點擊 `右上角略過鈕(▶|)` 跳轉三星瀏覽器；針對 `isFacebookAdPkg`（`com.facebook.katana` / `orca` / `instagram`）將 Step 4C 視覺 `▶|` 掃描門檻由 12 秒調整為 32 秒，非 Facebook 廣告仍維持 4 秒搶點與 12 秒 Trip/Multi-pod 節奏。
+- **Meta Web Preview (Step 4D) 允許相位升級解鎖**：`Preview of ...` 頂部標題列掃描 `previewSkipMatch` 與 `geoMatch` 時套用 `canBypassEarlyVisualSkipBlacklist`，防止早期影片階段誤觸視覺點連帶封死後續真正的預覽視窗關閉 `X`。
+- **Skip 後卡死 Meta 落地頁提前強制返回 (`META_POST_SKIP_STUCK`)**：實機日誌出現點擊 `OCR[Skip]` 後停留於 `com.facebook.katana` 落地頁（如 `雙11水箱補貨目`），原 `POST_REDIRECT_BACK_SWALLOWED` 未帶 `forceEscapeAdPackage = true` 而持續遭 `AD_CONTAINER_PROTECT` 攔截拖至 65 秒 Watchdog；新增於 Step 8B 當 `isFacebookAdPkg` 且點擊關閉已滿 12 秒、總播達 40 秒時直接以 `forceEscapeAdPackage = true` 執行 `trySafeEndCardOrRedirectBack` 提前脫困，並為 `trySafeEndCardOrRedirectBack` 加入 `forceEscapeAdPackage` 參數。
+
+### 3. 隔離 `OCR-角落[X]` 重複歷史，消除首次點擊 X 即誤封 `repeat=2` (`AdCloserHandler`)
+- **獨立追蹤 `cornerOcrXClickHistory`**：先前前階段點擊 `OCR[Skip] @ (929, 192)` 與緊接出現的 `OCR-角落[X] @ (985, 193)` 距離約 56px（小於 `64.8px` 半徑），導致第 1 次點擊 `OCR-角落[X]` 即被共用 `clickedHistory` 誤算為 `repeat=2` 當場納入黑名單（日誌累計 27 次）；改由專屬 `cornerOcrXClickHistory` 僅記錄 `OCR-角落` 點擊座標（維持「連續 2 次真實點擊無效 `OCR-角落[X]` 立即封鎖」合約）。
+
+### 4. `Next Ad ->` 多段廣告換卡重置歷史與單次 +15 秒寬限 (`AdCloserHandler`)
+- **共用換卡重置邏輯 (`onNextAdPodClicked`)**：於 `explicitSkipNode`（含 `next ad` / `inmobi-pod-next`）、Step 4B `validSkipOcr`（含 `next` / `下一則` / `下一個`）及 `nextAdMatch` 點擊換卡時同步呼叫 `onNextAdPodClicked()`，立即清空 `clickedHistory` 與 `cornerOcrXClickHistory`、重設 `swallowedEndCardBackAttempts = 0`，並啟用 `nextAdPodGraceExtended`。
+- **上限封頂保護**：`getEffectiveWatchdogLimitSec` 對 `nextAdPodGraceExtended` 賦予 +15 秒限額寬限，並將 `wasAdLoading` 與 `nextAdPodGraceExtended` 合計額外寬限鎖定上限為 +20 秒（65 秒上限最多延至 85 秒），同時避免如第 60 秒才切換 `Next Ad ->` 的兩段廣告第 65 秒即遭強制中斷。
+
+### 5. 防護非 Sponsored 狀態列 `左上角幾何X` 與強化 Level 3 多工卡片摘要 (`AdCloserHandler` / `AutoAdAccessibilityService`)
+- **阻斷狀態列雜訊誤點**：S24FE 實機發生於非 Sponsored 金融廣告頂部 `y = 2.6%` (`(79, 62)`) 誤判 `左上角幾何X`；於 Step 7A3 `blacklistedCoord` 明確封鎖「非 Top Sponsored 廣告且位於 `isInLeftCornerZone` 與 `y < 3.6% sh`」的目標。
+- **Level 3 多工卡片摘要去雜訊 (`describeRecentsCardsForLog`)**：略過 One UI 系統按鈕標籤（「更多選項」、「關閉全部」、「側螢幕面板」、「運作中的應用程式」），優先保留並置頂符合 `isLineWalkRecentsLabel` 的《LINE 散步趣》條目，避免診斷日誌截斷看不到遊戲卡片資訊。
+
+### 6. 驗證結果
+- 新增 `V1_15_97SimulationTest`（5 項 Robolectric 模擬與單元測試：Active 倒數 `Close in 4`／`Reward in 5 seconds` 跨過 48 秒保護期與停滯回復截斷、`com.facebook.katana` 延後 32 秒 + Meta Web Preview 相位升級解鎖 + `META_POST_SKIP_STUCK`、`OCR-角落[X]` 獨立歷史不被先點 `Skip` 連坐且 2 次點擊仍正確封鎖、`Next Ad ->` 換卡清除歷史與 +15/+20 秒上限寬限、非 Sponsored 狀態列幾何 X 排除與多工卡片摘要去雜訊）。
+- 通過 `--tests "com.linewalk.autoad.test.v1159*" --tests "com.linewalk.autoad.test.v1158*" --tests "com.linewalk.autoad.util.UpdateCheckerTest" --rerun-tasks` 目標回歸測試集（共 **19 個測試類別 `V1_15_80SimulationTest` 至 `V1_15_97SimulationTest` 與 `UpdateCheckerTest`，合計 82 項測試全數通過**，`failures = 0`、`errors = 0`、`skipped = 0`；註：為目標回歸測試集而非未過濾全量測試集，早期 `m1`／`tier1`／`tier2` 舊版里程碑測試未納入）、`stress_harness_m1.py`／`stress_harness_m2.py`／`stress_harness_m3.py` Python 壓力測試（全部 `exit code 0`）以及 `:app:assembleRelease` 正式版 APK 建置（尚未於實機環境完成 `v1.15.97` 長時驗證）。
+
+---
+
+## 歷史版本資訊 (v1.15.96)
 - 版本名稱：v1.15.96
 - 版本代碼：versionCode 129, versionName "1.15.96"
 - 發布類型：正式版本 (Release)
@@ -12,7 +52,7 @@ LineWalkAutoAd v1.15.96 針對 SM-F731N 與 SM-S7210 實機回報之 `v1.15.95` 
 
 ---
 
-## 本次重點更新 (v1.15.96)
+## 更新細節 (v1.15.96)
 
 ### 1. 修復全黑廣告載入誤判鎖屏 AOD 與 `adStartTimeMs == 0L` 死鎖 (`OcrRecognizer` / `AdCloserHandler` / `FloatingOverlayService`)
 - **排除頂部狀態列時鐘與電量 (`isLockscreenOrAodOcr`)**：新增 `screenHeight` 參數並濾除 `cy < 5.0% sh` 頂部系統狀態列區域，避免廣告全黑載入瞬間僅出現狀態列時鐘（如 `3:05`）與電量（如 `92`）時誤觸 `pauseForLockscreenStandby` 並清空 `adStartTimeMs`。

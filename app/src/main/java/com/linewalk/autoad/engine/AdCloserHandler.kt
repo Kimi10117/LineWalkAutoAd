@@ -92,8 +92,10 @@ class AdCloserHandler(
     private var earlyVisualSkipBlacklistPoint: Point? = null
     private var earlyVisualSkipBlacklistedAtMs: Long = 0L
     private var phaseUpgradeExplicitOcrClickCount: Int = 0
+    private var nextAdPodGraceExtended: Boolean = false
     private val redirectPointCounts = mutableListOf<Point>()
     private val clickedHistory = mutableListOf<Point>()
+    private val cornerOcrXClickHistory = mutableListOf<Point>()
     private val blacklistedPoints = mutableListOf<Point>()
 
     fun consumeLastBlacklistEventDiag(): String? {
@@ -180,8 +182,10 @@ class AdCloserHandler(
             earlyVisualSkipBlacklistedAtMs = 0L
             lastBlacklistedEventDiag = null
             currentHasTopRightGooglePlayPill = false
+            nextAdPodGraceExtended = false
             redirectPointCounts.clear()
             clickedHistory.clear()
+            cornerOcrXClickHistory.clear()
             blacklistedPoints.clear()
         }
     }
@@ -282,7 +286,18 @@ class AdCloserHandler(
      */
     fun getEffectiveWatchdogLimitSec(baseLimitSec: Int): Int {
         val safeBase = baseLimitSec.coerceAtLeast(20)
-        return if (wasAdLoading) safeBase + 15 else safeBase
+        val extraSec = (if (wasAdLoading) 15 else 0) + (if (nextAdPodGraceExtended) 15 else 0)
+        return safeBase + extraSec.coerceAtMost(20)
+    }
+
+    /**
+     * 點擊多段廣告 (Next Ad -> / inmobi-pod-next) 切換下一則時，重置點擊重複歷史並賦予單次限額寬限。
+     */
+    private fun onNextAdPodClicked() {
+        nextAdPodGraceExtended = true
+        clickedHistory.clear()
+        cornerOcrXClickHistory.clear()
+        swallowedEndCardBackAttempts = 0
     }
 
     /**
@@ -337,6 +352,7 @@ class AdCloserHandler(
         currentHasTopRightGooglePlayPill = false
         clearCurrentClickContext()
         redirectPointCounts.clear()
+        cornerOcrXClickHistory.clear()
         blacklistedPoints.clear()
     }
 
@@ -1019,7 +1035,16 @@ class AdCloserHandler(
             hasAdActuallyShown = true
         }
         val countdownHardCutoffSec = minOf(48, (config.maxAdWaitSeconds * 0.78).toInt().coerceAtLeast(35))
-        val isCountdownStuckOrExpired = (staleCountdownTicks >= 10 && elapsedSec >= 35) || elapsedSec >= countdownHardCutoffSec
+        val isActiveVerifiedCountdown = rawRemainingSec != null &&
+            rawRemainingSec in 2..15 &&
+            staleCountdownTicks < 6 &&
+            (countdownWithSource.second.startsWith("kw(") || countdownWithSource.second == "rewardPending")
+        val effectiveCutoffSec = if (isActiveVerifiedCountdown) {
+            (config.maxAdWaitSeconds - 2).coerceAtLeast(countdownHardCutoffSec)
+        } else {
+            countdownHardCutoffSec
+        }
+        val isCountdownStuckOrExpired = (staleCountdownTicks >= 10 && elapsedSec >= 35) || elapsedSec >= effectiveCutoffSec
         val remainingSec = if (isCountdownStuckOrExpired) null else rawRemainingSec
         if (remainingSec != null && remainingSec > 1 && rewardGrantedOcr == null) {
             return AdStepResult.StillCountingDown(remainingSec, elapsedSec)
@@ -1053,6 +1078,11 @@ class AdCloserHandler(
             hasAdActuallyShown = true
             lastFallbackCornerTimeMs = System.currentTimeMillis() + 4000L
             recordAndClick(service, explicitSkipNode.bounds, label = explicitSkipNode.label)
+            if (explicitSkipNode.label.contains("next ad", ignoreCase = true) ||
+                explicitSkipNode.label.contains("inmobi-pod-next", ignoreCase = true)
+            ) {
+                onNextAdPodClicked()
+            }
             return AdStepResult.ClickedCloseOrSkip(explicitSkipNode.label, explicitSkipNode.bounds)
         }
 
@@ -1159,6 +1189,13 @@ class AdCloserHandler(
                 lastFallbackCornerTimeMs = System.currentTimeMillis() + 4000L
                 val skipOcrLabel = "OCR[${validSkipOcr.text}]"
                 recordAndClick(service, validSkipOcr.bounds, allowBlacklist = true, label = skipOcrLabel)
+                val compactSkip = validSkipOcr.text.trim().replace(" ", "")
+                if (compactSkip.contains("next", ignoreCase = true) ||
+                    compactSkip.contains("下一則") ||
+                    compactSkip.contains("下一個")
+                ) {
+                    onNextAdPodClicked()
+                }
                 return AdStepResult.ClickedCloseOrSkip(skipOcrLabel, validSkipOcr.bounds)
             } else {
                 lastBlockedSkipDiag = "OCR[${validSkipOcr.text.trim()}]@${skipCx},${skipCy}(blk)"
@@ -1183,6 +1220,7 @@ class AdCloserHandler(
             lastFallbackCornerTimeMs = System.currentTimeMillis() + 4000L
             val nextAdLabel = "OCR[${nextAdMatch.text}]"
             recordAndClick(service, nextAdMatch.bounds, allowBlacklist = true, label = nextAdLabel)
+            onNextAdPodClicked()
             return AdStepResult.ClickedCloseOrSkip(nextAdLabel, nextAdMatch.bounds)
         }
 
@@ -1296,8 +1334,9 @@ class AdCloserHandler(
         // 4C. 【全螢幕快轉/略過按鈕 (▶| 或 >>) 圖示偵測器】
         // 專門應對 Meta Audience Network / 韓系跨界黑邊影音廣告左上或右上角的深色圓底高亮快轉略過鈕 (▶|)。
         // 限制：非頂部白底 Sponsored 橫幅廣告、非 Meta 網頁預覽（交由 4D 嚴格限制頂部標題列）；
-        // Meta 廣告 (`isFacebookAdPkg`) 禁用左上角掃描以免誤點靜音/資訊鈕，Trip./Multi-pod Meta 延後至 12 秒再啟動視覺掃描！
-        val step4cMinElapsedSec = if (isTripOrMultiPodMetaAd) 12 else 4
+        // Meta 廣告 (`isFacebookAdPkg`) 禁用左上角掃描以免誤點靜音/資訊鈕，且視覺 ▶| 掃描延後至 32 秒避免早期誤跳轉瀏覽器；
+        // 非 Facebook 之 Trip./Multi-pod Meta 延後至 12 秒再啟動視覺掃描！
+        val step4cMinElapsedSec = if (isFacebookAdPkg) 32 else if (isTripOrMultiPodMetaAd) 12 else 4
         if (!isCurrentAdTopSponsored &&
             !isMetaWebPreview &&
             fastForwardSkipClicks < 3 &&
@@ -1359,7 +1398,7 @@ class AdCloserHandler(
                     screenBitmap = screenBitmap,
                     blacklistedCoord = { x, y ->
                         y > previewHeaderMaxY ||
-                            isInvalidOrBlacklisted(x, y) ||
+                            (isInvalidOrBlacklisted(x, y) && !canBypassEarlyVisualSkipBlacklist(x, y, elapsedSec)) ||
                             isBlockedByCornerPillOrSurveyOcr(x, y, ocrItems, sw, sh)
                     }
                 )
@@ -1370,7 +1409,8 @@ class AdCloserHandler(
                         kotlin.math.abs(item.bounds.centerX() - previewSkipMatch.bounds.centerX()) <= (sw * 0.28f).toInt()
                 }
                 if (previewSkipMatch != null && !hasStorePillNearSkip &&
-                    !isInvalidOrBlacklisted(previewSkipMatch.bounds.centerX(), previewSkipMatch.bounds.centerY())
+                    (!isInvalidOrBlacklisted(previewSkipMatch.bounds.centerX(), previewSkipMatch.bounds.centerY()) ||
+                        canBypassEarlyVisualSkipBlacklist(previewSkipMatch.bounds.centerX(), previewSkipMatch.bounds.centerY(), elapsedSec))
                 ) {
                     fastForwardSkipClicks++
                     lastFallbackCornerTimeMs = System.currentTimeMillis() + 4000L
@@ -1383,7 +1423,7 @@ class AdCloserHandler(
                 screenBitmap = screenBitmap,
                 blacklistedCoord = { x, y ->
                     y > previewHeaderMaxY ||
-                        isInvalidOrBlacklisted(x, y) ||
+                        (isInvalidOrBlacklisted(x, y) && !canBypassEarlyVisualSkipBlacklist(x, y, elapsedSec)) ||
                         isBlockedByCornerPillOrSurveyOcr(x, y, ocrItems, sw, sh)
                 },
                 isRelaxed = true,
@@ -1554,7 +1594,8 @@ class AdCloserHandler(
                 blacklistedCoord = { x, y ->
                     isInvalidOrBlacklisted(x, y) ||
                         isBlockedByCornerPillOrSurveyOcr(x, y, ocrItems, sw, sh) ||
-                        (!leftCornerAllowedForAd && isInLeftCornerZone(x, y))
+                        (!leftCornerAllowedForAd && isInLeftCornerZone(x, y)) ||
+                        (isInLeftCornerZone(x, y) && !isCurrentAdTopSponsored && y < (sh * 0.036f).toInt())
                 },
                 isRelaxed = isRelaxed,
                 includeLeftZone = enableLeftCornerScan
@@ -1710,6 +1751,19 @@ class AdCloserHandler(
         }
 
         if (remainingSec == null && elapsedSec >= 5) {
+            if (isFacebookAdPkg && !isMetaWebPreview && closeClickCount >= 1 &&
+                elapsedSec >= 40 && now - lastAdClickTimeMs >= 12_000L && now - lastBackActionTimeMs >= 2500L
+            ) {
+                lastBackActionTimeMs = now
+                trySafeEndCardOrRedirectBack(
+                    service = service,
+                    elapsedSec = elapsedSec,
+                    actionLabel = "Meta略過後安全返回鍵",
+                    escalateTag = "META_POST_SKIP_STUCK",
+                    forceEscapeAdPackage = true
+                )?.let { return it }
+            }
+
             // 重定向拉回後安全返回：必須在廣告播滿至少 42 秒（Pre-register 展示型廣告滿 56 秒）且畫面無關閉鈕時才允許返回鍵關閉！
             if (redirectCount > 0 && !isGame && !isMetaWebPreview && elapsedSec >= endCardOrRedirectBackMinSec && now - lastBackActionTimeMs >= 2500L) {
                 lastBackActionTimeMs = now
@@ -2116,7 +2170,8 @@ class AdCloserHandler(
         service: AutoAdAccessibilityService,
         elapsedSec: Int,
         actionLabel: String,
-        escalateTag: String
+        escalateTag: String,
+        forceEscapeAdPackage: Boolean = false
     ): AdStepResult? {
         if (swallowedEndCardBackAttempts >= 2) {
             val fgPkg = service.getForegroundPackageName() ?: "unknown"
@@ -2126,7 +2181,7 @@ class AdCloserHandler(
                 "${escalateTag}(${swallowedEndCardBackAttempts}_ATTEMPTS)"
             )
         }
-        if (service.safeNavigateBack(allowInGame = true)) {
+        if (service.safeNavigateBack(allowInGame = true, forceEscapeAdPackage = forceEscapeAdPackage)) {
             swallowedEndCardBackAttempts++
             return AdStepResult.WatchdogBackTriggered(elapsedSec, actionLabel)
         }
@@ -2256,17 +2311,25 @@ class AdCloserHandler(
         val nearbyClicks = countNearbyPoints(clickedHistory, pt)
         val isGeoX = isGeoXTarget(effectiveLabel)
         val isCornerOcrX = effectiveLabel?.startsWith("OCR-角落") == true
+        val cornerNearbyClicks = if (isCornerOcrX) {
+            cornerOcrXClickHistory.add(pt)
+            countNearbyPoints(cornerOcrXClickHistory, pt)
+        } else {
+            0
+        }
         val isHighConfidence = isHighConfidenceAdTarget(effectiveLabel)
         if (allowBlacklist) {
-            // OCR-角落[X] 若連點 2 次仍無效（如上方裝飾 ×），立即封鎖以免遮蔽下方真正圓形 (X)；
+            // OCR-角落[X] 僅比對專屬點擊歷史，避免前階段 Skip/▶| 歷史點導致首次點擊 X 即被誤認 repeat=2 封鎖；
+            // 若真實連點 2 次 OCR-角落[X] 仍無效，立即封鎖以免遮蔽下方真正圓形 (X)；
             // 幾何 X 在已發生過外部重定向時亦縮短為 2 次即封鎖，否則保留 3 次；其餘非高可信目標保留 4 次
             val geoLimit = if (redirectCount > 0 || redirectPointCounts.isNotEmpty()) 2 else 3
-            if ((isCornerOcrX && nearbyClicks >= 2) ||
+            if ((isCornerOcrX && cornerNearbyClicks >= 2) ||
                 (isGeoX && nearbyClicks >= geoLimit) ||
                 (!isHighConfidence && nearbyClicks >= 4)
             ) {
                 addBlacklistPoint(pt)
-                lastBlacklistedEventDiag = "pt=(${pt.x},${pt.y}) | src=${effectiveLabel ?: "unknown"}(repeat=$nearbyClicks) | elapsed=${getElapsedSeconds()}s | redir=$redirectCount"
+                val diagCount = if (isCornerOcrX) cornerNearbyClicks else nearbyClicks
+                lastBlacklistedEventDiag = "pt=(${pt.x},${pt.y}) | src=${effectiveLabel ?: "unknown"}(repeat=$diagCount) | elapsed=${getElapsedSeconds()}s | redir=$redirectCount"
             }
         }
         if (effectiveLabel?.startsWith("備援盲點") != true && effectiveLabel != "Meta備援左上角熱區") {

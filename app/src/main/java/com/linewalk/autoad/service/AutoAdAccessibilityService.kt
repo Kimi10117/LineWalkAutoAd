@@ -566,10 +566,12 @@ class AutoAdAccessibilityService : AccessibilityService() {
             if (roots.isEmpty()) return ""
             val queue = java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
             roots.forEach { queue.add(it) }
-            val entries = mutableListOf<String>()
+            val chromeSkipTokens = setOf("更多選項", "關閉全部", "側螢幕面板", "close all", "more options")
+            val lineWalkEntries = mutableListOf<String>()
+            val otherEntries = mutableListOf<String>()
             val seen = mutableSetOf<String>()
             var visited = 0
-            while (queue.isNotEmpty() && visited < 450 && entries.size < 6) {
+            while (queue.isNotEmpty() && visited < 450 && (lineWalkEntries.size + otherEntries.size) < 10) {
                 val node = queue.removeFirst()
                 visited++
                 try {
@@ -578,14 +580,22 @@ class AutoAdAccessibilityService : AccessibilityService() {
                             .mapNotNull { it?.trim()?.replace("\n", " ") }
                             .firstOrNull { it.length in 2..24 }
                         if (label != null) {
+                            val lowerLabel = label.lowercase()
+                            val isChrome = chromeSkipTokens.any { lowerLabel == it } ||
+                                label.contains("運作中的應用程式")
                             val rect = Rect()
                             node.getBoundsInScreen(rect)
                             val cy = rect.centerY()
-                            if (cy in (sh * 0.05f).toInt()..(sh * 0.85f).toInt() && rect.width() >= 20) {
+                            if (!isChrome && cy in (sh * 0.05f).toInt()..(sh * 0.85f).toInt() && rect.width() >= 20) {
                                 val nx = (rect.centerX() * 100f / sw).toInt()
                                 val key = "$label@$nx"
                                 if (seen.add(key)) {
-                                    entries.add("\"$label\"@${nx}%")
+                                    val formatted = "\"$label\"@${nx}%"
+                                    if (isLineWalkRecentsLabel(label)) {
+                                        lineWalkEntries.add(formatted)
+                                    } else {
+                                        otherEntries.add(formatted)
+                                    }
                                 }
                             }
                         }
@@ -596,7 +606,7 @@ class AutoAdAccessibilityService : AccessibilityService() {
                 } catch (_: Exception) {
                 }
             }
-            entries.joinToString(", ")
+            (lineWalkEntries + otherEntries).take(6).joinToString(", ")
         } catch (_: Throwable) {
             ""
         }
