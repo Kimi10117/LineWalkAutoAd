@@ -102,38 +102,38 @@ jobs:
       - name: Update Tag and Publish APK to GitHub Releases
         run: |
           git tag -f latest-apk
-          git tag -f v1.15.98
+          git tag -f v1.15.99
           git push -f origin latest-apk || true
-          git push -f origin v1.15.98 || true
+          git push -f origin v1.15.99 || true
 
       - name: Publish APK to GitHub Releases (latest-apk)
         uses: softprops/action-gh-release@v2
         with:
             tag_name: latest-apk
-            name: "散步趣助手 v1.15.98 (新增巡邏動態FLAG_KEEP_SCREEN_ON防10分鐘鎖屏、全狀態助手頁無人15秒自動拉回遊戲與60秒設定互動保護 - Run #${{ github.run_number }})"
+            name: "散步趣助手 v1.15.99 (新增OS級螢幕恆亮WakeLock、修正橫向誤點與獎勵/公告彈窗關閉、Meta預覽與商店半頁彈窗關閉及OCR防自鎖 - Run #${{ github.run_number }})"
             body: |
-              **散步趣助手 v1.15.98 (Run #${{ github.run_number }}) - 新增巡邏動態FLAG_KEEP_SCREEN_ON防10分鐘鎖屏、全狀態助手頁無人15秒自動拉回遊戲與60秒設定互動保護 (相容歷代版本 v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
-              1. **【巡邏期間動態螢幕常亮 `FLAG_KEEP_SCREEN_ON` 防鎖屏】**：
-                 - `FloatingOverlayService` 與 `MainActivity` 於 `isRunning == true` 且非鎖屏/AOD 待機期間動態掛載 `FLAG_KEEP_SCREEN_ON`，停止巡邏或鎖屏待機時立即釋放，徹底防止無人值守滿 10 分鐘遭系統休眠鎖屏中斷。
-              2. **【全狀態《散步趣助手》前景自動拉回與 60 秒互動保護】**：
-                 - 將助手頁自動返回極速拉回（5 秒內）擴展至 `IN_GAME_SCAN` 等全狀態，並新增無人操作停留助手頁滿 15 秒自動喚醒《LINE 散步趣》；結合 `MainActivity.onUserInteraction()`、`markUserOpenedSettings()` 與通知欄意圖提供 60 秒設定保護寬限期，同時內建 60 秒最多 3 次防循環斷路器與 10 秒穩定重置。
-              3. **【診斷強化與回歸驗證】**：
-                 - `onMainActivityResumedWhileRunning()` 補強 `state`、`phase`、`距自動返回`、`距遊戲前景` 與 `主動開啟` 紀錄；啟動遊戲附加 `FLAG_ACTIVITY_NEW_TASK` 分離任務堆疊；新增 `V1_15_98SimulationTest`（5 項測試），目標回歸測試集 20 類別 87 項全數通過，versionCode 131 / versionName 1.15.98（完整保留歷代版本 APK 與發布紀錄）。
+              **散步趣助手 v1.15.99 (Run #${{ github.run_number }}) - 新增OS級螢幕恆亮WakeLock、修正橫向誤點與獎勵/公告彈窗關閉、Meta預覽與商店半頁彈窗關閉及OCR防自鎖 (相容歷代版本 v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
+              1. **【巡邏期間 OS 層級螢幕恆亮 `WAKE_LOCK`】**：
+                 - `AndroidManifest.xml` 宣告 `WAKE_LOCK` 權限，`AutomationEngine` 於 `start()` 與每次巡邏 tick 續約 5 分鐘 `keepScreenWakeLock`，並於 `stop()` 與 `pauseForLockscreenStandby()` 釋放，補強系統休眠防鎖屏能力。
+              2. **【獎勵／活動公告彈窗與橫向畫面誤判修復】**：
+                 - `OcrRecognizer.findCenterRewardModalCloseButton()` 偵測橫向 (`sw > sh`) 立即回傳 `null` 阻斷誤點與無限跳轉，並拆分 `hasGenuineLotteryMarker` 與 `hasSharedPromoBannerOnly`，支援新版金幣／票券／糖果獎勵彈窗白色「關閉」鈕；`handleInGameScan()` 偵測橫向立即轉入 `AD_WATCHING`，並透過 `findInGameAnnouncementModalCloseButton()` 關閉「今天不再顯示」活動公告彈窗。
+              3. **【Meta 預覽、商店半頁彈窗、確認精準匹配與 OCR 角落 X 防自鎖】**：
+                 - Step 4D Meta 預覽優先點擊右側 `OCR-角落[X]` 並排除左側誤判，且外部防呆開啟 `includeLeftZone = true` 與移除 `Meta預覽` 免死放行；新增商店詳情半頁彈窗 (`More Info` / `Install` / `MB`) `商店彈窗關閉(X)`、`Meta備援左上角熱區` 門檻、`確認/確定` 4 字內精準匹配，以及 `recordAndClick` 防 `OCR-角落[X]` 誤入自鎖黑名單（目標回歸測試 21 類別 93 項、M1/M2/M3 與 `:app:assembleRelease` 全數通過；尚未於實機驗證；versionCode 132 / versionName 1.15.99，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false
 
-      - name: Publish Versioned APK to GitHub Releases (v1.15.98)
+      - name: Publish Versioned APK to GitHub Releases (v1.15.99)
         uses: softprops/action-gh-release@v2
         with:
-            tag_name: v1.15.98
-            name: "散步趣助手 v1.15.98 (新增巡邏動態FLAG_KEEP_SCREEN_ON防10分鐘鎖屏、全狀態助手頁無人15秒自動拉回遊戲與60秒設定互動保護)"
+            tag_name: v1.15.99
+            name: "散步趣助手 v1.15.99 (新增OS級螢幕恆亮WakeLock、修正橫向誤點與獎勵/公告彈窗關閉、Meta預覽與商店半頁彈窗關閉及OCR防自鎖)"
             body: |
-              **散步趣助手 v1.15.98 (Run #${{ github.run_number }}) - 新增巡邏動態FLAG_KEEP_SCREEN_ON防10分鐘鎖屏、全狀態助手頁無人15秒自動拉回遊戲與60秒設定互動保護**
-              1. **【巡邏期間動態螢幕常亮 `FLAG_KEEP_SCREEN_ON` 防鎖屏】**：
-                 - `FloatingOverlayService` 與 `MainActivity` 於 `isRunning == true` 且非鎖屏/AOD 待機期間動態掛載 `FLAG_KEEP_SCREEN_ON`，停止巡邏或鎖屏待機時立即釋放，徹底防止無人值守滿 10 分鐘遭系統休眠鎖屏中斷。
-              2. **【全狀態《散步趣助手》前景自動拉回與 60 秒互動保護】**：
-                 - 將助手頁自動返回極速拉回（5 秒內）擴展至 `IN_GAME_SCAN` 等全狀態，並新增無人操作停留助手頁滿 15 秒自動喚醒《LINE 散步趣》；結合 `MainActivity.onUserInteraction()`、`markUserOpenedSettings()` 與通知欄意圖提供 60 秒設定保護寬限期，同時內建 60 秒最多 3 次防循環斷路器與 10 秒穩定重置。
-              3. **【診斷強化與回歸驗證】**：
-                 - `onMainActivityResumedWhileRunning()` 補強 `state`、`phase`、`距自動返回`、`距遊戲前景` 與 `主動開啟` 紀錄；啟動遊戲附加 `FLAG_ACTIVITY_NEW_TASK` 分離任務堆疊；新增 `V1_15_98SimulationTest`（5 項測試），目標回歸測試集 20 類別 87 項全數通過，versionCode 131 / versionName 1.15.98（完整保留歷代版本 APK 與發布紀錄）。
+              **散步趣助手 v1.15.99 (Run #${{ github.run_number }}) - 新增OS級螢幕恆亮WakeLock、修正橫向誤點與獎勵/公告彈窗關閉、Meta預覽與商店半頁彈窗關閉及OCR防自鎖**
+              1. **【巡邏期間 OS 層級螢幕恆亮 `WAKE_LOCK`】**：
+                 - `AndroidManifest.xml` 宣告 `WAKE_LOCK` 權限，`AutomationEngine` 於 `start()` 與每次巡邏 tick 續約 5 分鐘 `keepScreenWakeLock`，並於 `stop()` 與 `pauseForLockscreenStandby()` 釋放，補強系統休眠防鎖屏能力。
+              2. **【獎勵／活動公告彈窗與橫向畫面誤判修復】**：
+                 - `OcrRecognizer.findCenterRewardModalCloseButton()` 偵測橫向 (`sw > sh`) 立即回傳 `null` 阻斷誤點與無限跳轉，並拆分 `hasGenuineLotteryMarker` 與 `hasSharedPromoBannerOnly`，支援新版金幣／票券／糖果獎勵彈窗白色「關閉」鈕；`handleInGameScan()` 偵測橫向立即轉入 `AD_WATCHING`，並透過 `findInGameAnnouncementModalCloseButton()` 關閉「今天不再顯示」活動公告彈窗。
+              3. **【Meta 預覽、商店半頁彈窗、確認精準匹配與 OCR 角落 X 防自鎖】**：
+                 - Step 4D Meta 預覽優先點擊右側 `OCR-角落[X]` 並排除左側誤判，且外部防呆開啟 `includeLeftZone = true` 與移除 `Meta預覽` 免死放行；新增商店詳情半頁彈窗 (`More Info` / `Install` / `MB`) `商店彈窗關閉(X)`、`Meta備援左上角熱區` 門檻、`確認/確定` 4 字內精準匹配，以及 `recordAndClick` 防 `OCR-角落[X]` 誤入自鎖黑名單（目標回歸測試 21 類別 93 項、M1/M2/M3 與 `:app:assembleRelease` 全數通過；尚未於實機驗證；versionCode 132 / versionName 1.15.99，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false

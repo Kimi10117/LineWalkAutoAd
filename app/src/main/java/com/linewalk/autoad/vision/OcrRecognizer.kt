@@ -202,6 +202,11 @@ class OcrRecognizer {
         val sw = screenBitmap.width
         val sh = screenBitmap.height
 
+        // 《LINE 散步趣》領獎完成彈窗僅於直向遊戲介面出現，橫向全螢幕廣告嚴禁觸發備援關閉點擊！
+        if (sw > sh) {
+            return null
+        }
+
         // 00. 嚴格一票否決：若畫面為下半部領獎彈窗（具備底部「取消」按鈕或「紅利」、「跳過廣告」），絕非中央領獎完成彈窗！
         val isBottomRewardSheet = items.any { item ->
             val cy = item.bounds.centerY().toFloat() / sh
@@ -216,10 +221,12 @@ class OcrRecognizer {
         val hasExplicitTicketOrCoinModalTitle = items.any { item ->
             val cy = item.bounds.centerY().toFloat() / sh
             val t = item.text.replace(" ", "")
-            cy in 0.20f..0.42f && (
+            cy in 0.18f..0.45f && (
                 t.contains("張票券！") || t.contains("張票券!") ||
                 t.contains("獲得15張") || t.contains("獲得10張") ||
                 t.contains("枚金幣！") || t.contains("枚金幣!") ||
+                Regex("""獲得\d+\s*(?:張票券|枚?金幣|顆?糖果)""").containsMatchIn(t) ||
+                ((t.contains("金幣！") || t.contains("金幣!") || t.contains("票券！") || t.contains("票券!")) && !t.contains("大量金幣")) ||
                 t.contains("糖果到手") || t.contains("跳過廣告糖果") ||
                 t.contains("到手！") || t.contains("到手!") ||
                 t.contains("獲得糖果")
@@ -240,18 +247,33 @@ class OcrRecognizer {
             return null
         }
 
-        // 00B. 嚴格一票否決：若處於抽抽樂中獎結果畫面或抽抽樂主面板（紅橘箱子、完成任務即可獲得大量金幣、查看獎項等），
+        // 00B. 嚴格一票否決：若處於抽抽樂中獎結果畫面或抽抽樂主面板（紅橘箱子、查看獎項等），
         // 絕不觸發中央領獎彈窗關閉，防止誤點下方黃色「完成任務 即可獲得 大量金幣!!」廣告橫幅！
-        val isLotteryPanelOrResult = !hasExplicitTicketOrCoinModalTitle && items.any { item ->
+        // 若新版領獎彈窗內嵌相同黃色「完成任務 即可獲得 大量金幣!!」橫幅但同時具備底部明確 OCR [關閉] 鈕，則放行點擊該 [關閉] 鈕！
+        val hasExplicitCloseWordInModalBand = items.any { item ->
+            val cx = item.bounds.centerX()
+            val cy = item.bounds.centerY()
+            val normY = cy.toFloat() / sh
+            val normX = cx.toFloat() / sw
+            !FloatingOverlayService.isInsideOverlay(cx, cy) &&
+                normY in 0.60f..0.78f && normX in 0.20f..0.80f &&
+                item.text.trim().replace(" ", "").let { it == "關閉" || it == "关闭" }
+        }
+        val hasGenuineLotteryMarker = items.any { item ->
             val cy = item.bounds.centerY().toFloat() / sh
             val t = item.text.replace(" ", "")
-            t.contains("中獎囉") || t.contains("中獎") || t.contains("分享給好友") ||
+            t.contains("中獎囉") || t.contains("中奬囉") || t.contains("中獎") || t.contains("中奬") || t.contains("分享給好友") ||
             t.contains("查看獎項") || t.contains("獎項一覽") ||
-            t.contains("完成任務") || t.contains("即可獲得") || t.contains("大量金幣") ||
             t.contains("5張抽") || t.contains("50張抽") || t.contains("回復還需") ||
-            (cy in 0.08f..0.22f && (t == "抽抽樂" || t.contains("抽抽樂"))) ||
+            (cy in 0.08f..0.22f && (t == "抽抽樂" || t.contains("抽抽樂") || t.contains("抽曲樂"))) ||
             (cy in 0.60f..0.76f && (t.contains("x1", ignoreCase = true) || t.contains("1張")) && !t.contains("金幣") && !t.contains("票券") && !t.contains("糖果"))
         }
+        val hasSharedPromoBannerOnly = items.any { item ->
+            val t = item.text.replace(" ", "")
+            t.contains("完成任務") || t.contains("即可獲得") || t.contains("大量金幣")
+        }
+        val isLotteryPanelOrResult = !hasExplicitTicketOrCoinModalTitle &&
+            (hasGenuineLotteryMarker || (hasSharedPromoBannerOnly && !hasExplicitCloseWordInModalBand))
         if (isLotteryPanelOrResult) {
             return null
         }
@@ -313,6 +335,7 @@ class OcrRecognizer {
                 (
                     t.contains("張票券") ||
                     t.contains("枚金幣") ||
+                    Regex("""獲得\d+\s*(?:張票券|枚?金幣|顆?糖果)""").containsMatchIn(t) ||
                     t.contains("糖果到手") ||
                     t.contains("跳過廣告糖果") ||
                     t.contains("到手！") ||
@@ -397,6 +420,68 @@ class OcrRecognizer {
         }
 
         return null
+    }
+
+    /**
+     * 偵測《LINE 散步趣》活動／週年慶前景彈窗（下方帶「今天不再顯示」，右上角帶白色 [X] 按鈕），
+     * 回傳右上角 [X] 按鈕座標以解除遮擋，避免誤點下方主畫面分頁與任務圖示。
+     */
+    fun findInGameAnnouncementModalCloseButton(
+        screenBitmap: Bitmap,
+        items: List<OcrItem>
+    ): Rect? {
+        val sw = screenBitmap.width
+        val sh = screenBitmap.height
+        if (sw > sh) return null
+
+        val hasTodayNoShow = items.any { item ->
+            val cy = item.bounds.centerY()
+            val t = item.text.replace(" ", "")
+            cy in (sh * 0.68f).toInt()..(sh * 0.92f).toInt() && (
+                t.contains("今天不再顯示") ||
+                t.contains("今日不再顯示") ||
+                t.contains("不再顯示") ||
+                t.contains("不要再顯示")
+            )
+        }
+        if (!hasTodayNoShow) return null
+
+        val explicitCloseOcr = items.firstOrNull { item ->
+            val cx = item.bounds.centerX()
+            val cy = item.bounds.centerY()
+            val t = item.text.trim().replace(" ", "")
+            !FloatingOverlayService.isInsideOverlay(cx, cy) &&
+                cx in (sw * 0.78f).toInt()..(sw * 0.98f).toInt() &&
+                cy in (sh * 0.16f).toInt()..(sh * 0.35f).toInt() &&
+                (t == "X" || t == "x" || t == "✕" || t == "✖" || t == "×" || t == "╳")
+        }
+        if (explicitCloseOcr != null) {
+            return explicitCloseOcr.bounds
+        }
+
+        val searchZone = Rect(
+            (sw * 0.80f).toInt(),
+            (sh * 0.18f).toInt(),
+            (sw * 0.98f).toInt(),
+            (sh * 0.34f).toInt()
+        )
+        val geoX = TemplateMatcher.detectGeometricXInZones(
+            screenBitmap = screenBitmap,
+            searchZones = listOf(searchZone),
+            blacklistedCoord = { x, y -> FloatingOverlayService.isInsideOverlay(x, y) },
+            isRelaxed = true,
+            skipZone0BingoBox = false
+        )
+        if (geoX != null) {
+            return geoX.bounds
+        }
+
+        return Rect(
+            (sw * 0.86f).toInt(),
+            (sh * 0.22f).toInt(),
+            (sw * 0.96f).toInt(),
+            (sh * 0.27f).toInt()
+        )
     }
 
     /**

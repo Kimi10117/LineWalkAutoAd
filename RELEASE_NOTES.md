@@ -1,13 +1,60 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
-- 版本名稱：v1.15.98
-- 版本代碼：versionCode 131, versionName "1.15.98"
+- 版本名稱：v1.15.99
+- 版本代碼：versionCode 132, versionName "1.15.99"
 - 發布類型：正式版本 (Release)
 
 ---
 
 ## 概述
+本版本針對 Flip 5 與 S24FE 兩款實機日誌及截圖進行深度分析與全面修復，解決以下七大核心問題：
+1. 巡邏期間系統級螢幕恆亮 `WAKE_LOCK` 防休眠鎖屏機制
+2. 獎勵領取彈窗誤判橫向畫面與抽抽樂共用橫幅導致無限迴圈或無法關閉
+3. Meta 網頁預覽攔截左上方返回鍵並於外部防呆放行後導致失控循環
+4. `OCR-角落[X]` 誤觸自鎖黑名單與高信度廣告關閉鈕被提前遮蔽
+5. 《LINE 散步趣》活動公告彈窗（「今天不再顯示」）缺少關閉邏輯
+6. 廣告內嵌商店詳情半頁彈窗（「More Info / Install / MB」）與 Meta 贊助熱區左上角異常點擊
+7. 步驟確認關鍵字「確認／確定」誤點廣告內文「:6②確認商品總數為6」以及「抽曲樂」OCR 辨識兼容
+
+> 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
+
+---
+
+## 主要更新內容
+
+### 1. OS 層級螢幕恆亮 WakeLock 與防鎖屏補強
+- **`AndroidManifest.xml`**：新增 `<uses-permission android:name="android.permission.WAKE_LOCK" />` 權限宣告。
+- **`AutomationEngine`**：新增 `KEEP_SCREEN_WAKELOCK_TIMEOUT_MS = 5 * 60 * 1000L`、`isKeepScreenWakeLockActive`、`refreshKeepScreenWakeLock()` 與 `releaseKeepScreenWakeLock()`。於啟動巡邏 (`start()`) 及每次有效狀態檢查時續約 5 分鐘 WakeLock，並於停止巡邏 (`stop()`) 或進入鎖屏待機 (`pauseForLockscreenStandby()`) 時立即釋放，避免待機超時自動鎖定螢幕。
+
+### 2. 獎勵彈窗精準關閉、橫向畫面防誤判與遊戲公告關閉
+- **`OcrRecognizer.findCenterRewardModalCloseButton()`**：
+  - 偵測橫向畫面 (`sw > sh`) 時立即回傳 `null`，阻斷 S24FE 橫向廣告反覆誤點獎勵關閉而觸發 732 次外部瀏覽器跳轉的迴圈。
+  - 支援新版獎勵字樣（`獲得\d+\s*(?:張票券|枚?金幣|顆?糖果)`、`獲得50 金幣!`），並拆分真實抽獎標記 `hasGenuineLotteryMarker` 與共用橫幅標記 `hasSharedPromoBannerOnly`，配合 `hasExplicitCloseWordInModalBand` 讓黃底新版獎勵彈窗正常點擊白色「關閉」按鈕而不誤殺真實抽抽樂。
+- **`OcrRecognizer.findInGameAnnouncementModalCloseButton()` & `AutomationEngine.handleInGameScan()`**：
+  - 巡邏掃描若偵測橫向畫面 (`sw > sh`) 立即切換至 `EngineState.AD_WATCHING`。
+  - 新增「今天不再顯示」活動公告彈窗識別與 `活動公告彈窗[X]` 優先關閉處理；`AdCloserHandler.isGameScreenVisible` 同步支援「抽曲樂」「抽抽楽」OCR 辨識變體。
+
+### 3. Meta 預覽修正、商店彈窗關閉與點位防自鎖機制
+- **`AdCloserHandler` Step 4D (Meta 網頁預覽)**：優先搜尋並點擊右側 `OCR-角落[X]`，並明確排除左側區域 (`x < sw * 0.50f`) 的誤判略過鈕，同步於 `AutomationEngine.handleExternalAppGuard()` 移除 `!lastClickedLabel.startsWith("Meta預覽")` 免死放行並開啟左側角落幾何 X (`includeLeftZone = true`)。
+- **`AdCloserHandler` 自鎖與黑名單修復**：新增 `visualRepeatBlacklistPoint` 並擴充 `canBypassEarlyVisualSkipBlacklist`；將 `recordAndClick` 開放為 `internal`，僅在 `allowBlacklist == true` 時記錄 `clickedHistory`，避免 `OCR-角落[X]` 遭單次自鎖，且第 4 次連點檢查排除 `!isCornerOcrX`。
+- **`AdCloserHandler` Step 7 / Step 7A2-B**：收緊 Step 7「確認／確定／确认／确定」僅限 `t.length <= 4` 精準匹配避免誤點廣告文案；新增商店詳情半頁彈窗 (`More Info` / `Install` / `MB`) 之 `商店彈窗關閉(X)` 關閉路徑；為 `Meta備援左上角熱區` 加上 `(!isFacebookAdPkg || isCurrentAdTopSponsored)` 門檻。
+
+---
+
+## 建置與測試驗證
+- **目標 Gradle 單元測試 (`:app:testDebugUnitTest --tests "com.linewalk.autoad.test.v1159*" --tests "com.linewalk.autoad.test.v1158*" --tests "com.linewalk.autoad.util.UpdateCheckerTest" --rerun-tasks`)**：21 個測試類別、93 項測試全數通過 (0 failures / 0 errors / 0 skipped)，含新增 `V1_15_99SimulationTest` 6 項測試（本目標測試範圍未包含舊版 m1/tier1/tier2 測試）。
+- **Python 壓力測試 (`stress_harness_m1.py` / `m2.py` / `m3.py`)**：全數以 exit code 0 通過。
+- **正式簽章建置 (`:app:assembleRelease`)**：建置成功，產出已簽章 `app-release.apk`。
+
+---
+
+## 歷史版本資訊 (v1.15.98)
+- 版本名稱：v1.15.98
+- 版本代碼：versionCode 131, versionName "1.15.98"
+- 發布類型：正式版本 (Release)
+
+### 概述
 LineWalkAutoAd v1.15.98 針對 Flip 5 (`SM-F731N`，Android 17) 實機回傳之 `v1.15.97` 診斷日誌，根治掛機途中發生「畫面停在《散步趣助手》設定主畫面」與「10 分鐘無操作自動鎖屏進入 AOD 待機卡死」兩大中斷根因：為懸浮控制窗與主畫面動態掛載系統 `FLAG_KEEP_SCREEN_ON`（僅於巡邏運行且非鎖屏待機期間啟用），並將原先僅限 `AD_WATCHING` 3.5 秒內觸發的助手頁自動拉回機制擴展至全狀態（自動返回 5 秒內極速恢復 + 遊戲異常退出/任務露出導致無人操作停留滿 15 秒自動拉回），同時藉由 `MainActivity.onUserInteraction()` 與通知欄點擊旗標保留 60 秒使用者設定保護寬限期，兼顧無人值守自動復原與手動調整設定體驗。
 
 ---

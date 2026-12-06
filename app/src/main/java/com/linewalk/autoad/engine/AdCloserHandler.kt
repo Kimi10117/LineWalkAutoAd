@@ -91,6 +91,7 @@ class AdCloserHandler(
     private var currentHasTopRightGooglePlayPill: Boolean = false
     private var earlyVisualSkipBlacklistPoint: Point? = null
     private var earlyVisualSkipBlacklistedAtMs: Long = 0L
+    private var visualRepeatBlacklistPoint: Point? = null
     private var phaseUpgradeExplicitOcrClickCount: Int = 0
     private var nextAdPodGraceExtended: Boolean = false
     private val redirectPointCounts = mutableListOf<Point>()
@@ -180,6 +181,7 @@ class AdCloserHandler(
             lastAdClickTimeMs = 0L
             earlyVisualSkipBlacklistPoint = null
             earlyVisualSkipBlacklistedAtMs = 0L
+            visualRepeatBlacklistPoint = null
             lastBlacklistedEventDiag = null
             currentHasTopRightGooglePlayPill = false
             nextAdPodGraceExtended = false
@@ -193,6 +195,7 @@ class AdCloserHandler(
     fun resetClickBlacklist() {
         blacklistedPoints.clear()
         clickedHistory.clear()
+        visualRepeatBlacklistPoint = null
     }
 
     private fun isExpectedSkipLabel(label: String?): Boolean {
@@ -297,6 +300,7 @@ class AdCloserHandler(
         nextAdPodGraceExtended = true
         clickedHistory.clear()
         cornerOcrXClickHistory.clear()
+        visualRepeatBlacklistPoint = null
         swallowedEndCardBackAttempts = 0
     }
 
@@ -346,6 +350,7 @@ class AdCloserHandler(
         lastBlacklistTimeMs = 0L
         earlyVisualSkipBlacklistPoint = null
         earlyVisualSkipBlacklistedAtMs = 0L
+        visualRepeatBlacklistPoint = null
         lastBlacklistedEventDiag = null
         lastBlockedSkipDiag = null
         phaseUpgradeExplicitOcrClickCount = 0
@@ -534,15 +539,35 @@ class AdCloserHandler(
             }
         }
         if (phaseUpgradeExplicitOcrClickCount >= 2 || elapsedSec < 15) return false
-        val earlyPt = earlyVisualSkipBlacklistPoint ?: return false
-        if (System.currentTimeMillis() - earlyVisualSkipBlacklistedAtMs < 10_000L) return false
         val swBase = if (currentScreenWidth > 0) currentScreenWidth else 1080
         val blockRadius = max(getBlacklistRadiusPx(swBase), max(22.0, swBase * 0.026))
-        val blockedByOtherPoint = blacklistedPoints.any { pt ->
-            val isSameAsEarlyPt = hypot((pt.x - earlyPt.x).toDouble(), (pt.y - earlyPt.y).toDouble()) <= 24.0
-            !isSameAsEarlyPt && hypot((pt.x - x).toDouble(), (pt.y - y).toDouble()) < blockRadius
+        val tightCornerOcrRadius = max(22.0, swBase * 0.026)
+
+        val earlyPt = earlyVisualSkipBlacklistPoint
+        if (earlyPt != null && System.currentTimeMillis() - earlyVisualSkipBlacklistedAtMs >= 10_000L) {
+            val blockedByOtherPoint = blacklistedPoints.any { pt ->
+                val isSameAsEarlyPt = hypot((pt.x - earlyPt.x).toDouble(), (pt.y - earlyPt.y).toDouble()) <= 24.0
+                !isSameAsEarlyPt && hypot((pt.x - x).toDouble(), (pt.y - y).toDouble()) < blockRadius
+            }
+            if (!blockedByOtherPoint) return true
         }
-        return !blockedByOtherPoint
+
+        val visualRepeatPt = visualRepeatBlacklistPoint ?: return false
+        val blockedByRedirect = redirectPointCounts.any { pt ->
+            hypot((pt.x - x).toDouble(), (pt.y - y).toDouble()) < blockRadius
+        }
+        val selfCornerRepeatBlocked = countNearbyPoints(cornerOcrXClickHistory, Point(x, y)) >= 2
+        if (blockedByRedirect || selfCornerRepeatBlocked) return false
+
+        val blockedOnlyByVisualRepeat = blacklistedPoints.any { pt ->
+            val isSameAsRepeatPt = hypot((pt.x - visualRepeatPt.x).toDouble(), (pt.y - visualRepeatPt.y).toDouble()) <= 24.0
+            isSameAsRepeatPt && hypot((pt.x - x).toDouble(), (pt.y - y).toDouble()) < max(blockRadius, tightCornerOcrRadius)
+        }
+        val blockedByUnrelatedPoint = blacklistedPoints.any { pt ->
+            val isSameAsRepeatPt = hypot((pt.x - visualRepeatPt.x).toDouble(), (pt.y - visualRepeatPt.y).toDouble()) <= 24.0
+            !isSameAsRepeatPt && hypot((pt.x - x).toDouble(), (pt.y - y).toDouble()) < blockRadius
+        }
+        return blockedOnlyByVisualRepeat && !blockedByUnrelatedPoint
     }
 
     private fun hasTopRightRedirectPoint(): Boolean {
@@ -1393,11 +1418,36 @@ class AdCloserHandler(
                 (it.bounds.bottom + (sh * 0.025f).toInt()).coerceIn((sh * 0.095f).toInt(), (sh * 0.115f).toInt())
             } ?: (sh * 0.105f).toInt()
 
+            // 先檢查預覽標題列右側明確的 OCR "X" 關閉字元（支援階段升級解鎖遭前期誤封座標），避免無效幾何掃描拖延至 Watchdog 逾時
+            var usedPreviewUpgradeX = false
+            val previewOcrNormal = ocrRecognizer.findCornerAsciiCloseButton(ocrItems, sw, sh) { cx, cy ->
+                cx < sw * 0.50f ||
+                    cy > previewHeaderMaxY ||
+                    isInvalidOrBlacklistedForExplicitOcrClose(cx, cy) ||
+                    isBlockedByCornerPillOrSurveyOcr(cx, cy, ocrItems, sw, sh)
+            }
+            val previewOcrX = previewOcrNormal ?: ocrRecognizer.findCornerAsciiCloseButton(ocrItems, sw, sh) { cx, cy ->
+                val outOfHeader = cx < sw * 0.50f || cy > previewHeaderMaxY
+                val blockedByPillOrSurvey = isBlockedByCornerPillOrSurveyOcr(cx, cy, ocrItems, sw, sh)
+                val canUpgrade = !outOfHeader && !blockedByPillOrSurvey && canBypassEarlyVisualSkipBlacklist(cx, cy, elapsedSec)
+                outOfHeader || blockedByPillOrSurvey || !canUpgrade
+            }?.also { usedPreviewUpgradeX = true }
+            if (previewOcrX != null) {
+                if (usedPreviewUpgradeX) {
+                    phaseUpgradeExplicitOcrClickCount++
+                }
+                lastFallbackCornerTimeMs = System.currentTimeMillis() + 4000L
+                val previewXLabel = "OCR-角落[${previewOcrX.text.trim()}]"
+                recordAndClick(service, previewOcrX.bounds, allowBlacklist = true, label = previewXLabel)
+                return AdStepResult.ClickedCloseOrSkip(previewXLabel, previewOcrX.bounds)
+            }
+
             if (fastForwardSkipClicks < 4) {
                 val previewSkipMatch = templateMatcher.detectCornerFastForwardSkip(
                     screenBitmap = screenBitmap,
                     blacklistedCoord = { x, y ->
-                        y > previewHeaderMaxY ||
+                        x < sw * 0.50f ||
+                            y > previewHeaderMaxY ||
                             (isInvalidOrBlacklisted(x, y) && !canBypassEarlyVisualSkipBlacklist(x, y, elapsedSec)) ||
                             isBlockedByCornerPillOrSurveyOcr(x, y, ocrItems, sw, sh)
                     }
@@ -1491,13 +1541,23 @@ class AdCloserHandler(
         val safeCloseOcrItems = ocrItems.filterNot { isSurveyRowCloseSymbol(it, ocrItems, sw, sh) }
         val fullScreenCloseOcr = ocrRecognizer.findMatch(
             items = safeCloseOcrItems,
-            keywords = OcrRecognizer.AD_CLOSE_OCR_KEYWORDS + listOf("確認", "確定"),
+            keywords = OcrRecognizer.AD_CLOSE_OCR_KEYWORDS,
             screenWidth = sw,
             screenHeight = sh,
             roiNormalized = RectF(0.01f, 0.04f, 0.99f, 0.96f),
             excludeKeywords = OcrRecognizer.AD_CLOSE_EXCLUDE_KEYWORDS,
             maxTextLength = 16
-        )
+        ) ?: safeCloseOcrItems.firstOrNull { item ->
+            val cx = item.bounds.centerX()
+            val cy = item.bounds.centerY()
+            val normX = cx.toFloat() / sw
+            val normY = cy.toFloat() / sh
+            val t = item.text.trim().replace(" ", "")
+            normX in 0.05f..0.95f &&
+                normY in 0.06f..0.92f &&
+                t.length <= 4 &&
+                (t == "確認" || t == "確定" || t == "确认" || t == "确定")
+        }
         if (fullScreenCloseOcr != null &&
             !isInvalidOrBlacklisted(fullScreenCloseOcr.bounds.centerX(), fullScreenCloseOcr.bounds.centerY()) &&
             !isBlockedByCornerPillOrSurveyOcr(fullScreenCloseOcr.bounds.centerX(), fullScreenCloseOcr.bounds.centerY(), ocrItems, sw, sh)
@@ -1546,6 +1606,59 @@ class AdCloserHandler(
             val cornerLabel = "OCR-角落[${cornerAsciiClose.text.trim()}]"
             recordAndClick(service, cornerAsciiClose.bounds, allowBlacklist = true, label = cornerLabel)
             return AdStepResult.ClickedCloseOrSkip(cornerLabel, cornerAsciiClose.bounds)
+        }
+
+        // 7A2-B. 半屏應用程式商店詳細資訊卡片（如 Shopee / Google Play Bottom Sheet: More Info / Install / 99.84 MB）
+        // 關閉 X 位於卡片右上緣 (x in 86%..99% sw, y in 24%..42% sh)，獨立掃描以免漏掉中段關閉鈕
+        if (sw < sh) {
+            val hasInstallBtn = ocrItems.any { item ->
+                val cy = item.bounds.centerY().toFloat() / sh
+                val t = item.text.trim().replace(" ", "")
+                cy in 0.40f..0.72f && (
+                    t.equals("Install", ignoreCase = true) || t == "安裝" || t == "取得"
+                )
+            }
+            val hasSheetMeta = ocrItems.any { item ->
+                val cy = item.bounds.centerY().toFloat() / sh
+                val t = item.text.trim()
+                cy in 0.34f..0.72f && (
+                    t.contains("More Info", ignoreCase = true) ||
+                    t.contains("詳細資訊") ||
+                    t.equals("Everyone", ignoreCase = true) ||
+                    t.equals("Shopping", ignoreCase = true) ||
+                    Regex("""\d+(?:\.\d+)?\s*MB""", RegexOption.IGNORE_CASE).containsMatchIn(t)
+                )
+            }
+            if (hasInstallBtn && hasSheetMeta) {
+                val sheetCloseZone = Rect(
+                    (sw * 0.86f).toInt(),
+                    (sh * 0.24f).toInt(),
+                    (sw * 0.99f).toInt(),
+                    (sh * 0.42f).toInt()
+                )
+                val sheetOcrX = ocrItems.firstOrNull { item ->
+                    val cx = item.bounds.centerX()
+                    val cy = item.bounds.centerY()
+                    val t = item.text.trim().replace(" ", "")
+                    cx in sheetCloseZone.left..sheetCloseZone.right &&
+                        cy in sheetCloseZone.top..sheetCloseZone.bottom &&
+                        (t == "X" || t == "x" || t == "✕" || t == "✖" || t == "×") &&
+                        !isInvalidOrBlacklistedForExplicitOcrClose(cx, cy)
+                }
+                val sheetCloseTarget = sheetOcrX?.bounds ?: TemplateMatcher.detectGeometricXInZones(
+                    screenBitmap = screenBitmap,
+                    searchZones = listOf(sheetCloseZone),
+                    blacklistedCoord = { x, y -> isInvalidOrBlacklisted(x, y) },
+                    isRelaxed = true,
+                    skipZone0BingoBox = false
+                )?.bounds
+                if (sheetCloseTarget != null) {
+                    hasAdActuallyShown = true
+                    lastFallbackCornerTimeMs = System.currentTimeMillis() + 4000L
+                    recordAndClick(service, sheetCloseTarget, allowBlacklist = true, label = "商店彈窗關閉(X)")
+                    return AdStepResult.ClickedCloseOrSkip("商店彈窗關閉(X)", sheetCloseTarget)
+                }
+            }
         }
 
         // 7B. 第二層辨識 B：中下方廣告控制欄「关闭 / 關閉」藥丸按鈕偵測 (如 Google 聯播網、何基鼎台股分析廣告)
@@ -1790,8 +1903,8 @@ class AdCloserHandler(
                 }
             }
 
-            // Meta 備援關閉熱區：在確認為 Meta 廣告且播放滿 28 秒或無倒數計時時，對頂部左上角 X 區域發送精確點擊
-            if (isMetaAd && !hasGooglePlayOnScreen && (elapsedSec >= 28 || (remainingSec == null && elapsedSec >= 25)) && !isOutsideGame && leftCornerRedirectCount < 2 && !disableLeftCornerForCurrentAd && closeClickCount == 0 && now - lastFallbackCornerTimeMs >= 3000L) {
+            // Meta 備援關閉熱區：在確認為 Top Sponsored Meta 廣告（或非 Facebook 主容器）且播放滿 28 秒或無倒數計時時，對頂部左上角 X 區域發送精確點擊
+            if (isMetaAd && (!isFacebookAdPkg || isCurrentAdTopSponsored) && !hasGooglePlayOnScreen && (elapsedSec >= 28 || (remainingSec == null && elapsedSec >= 25)) && !isOutsideGame && leftCornerRedirectCount < 2 && !disableLeftCornerForCurrentAd && closeClickCount == 0 && now - lastFallbackCornerTimeMs >= 3000L) {
                 val halfH = max(14, (sh * 0.012f).toInt())
                 val metaLeftTopHotZone = Rect(
                     (sw * 0.048f).toInt(),
@@ -2287,7 +2400,7 @@ class AdCloserHandler(
         return false
     }
 
-    private suspend fun recordAndClick(
+    internal suspend fun recordAndClick(
         service: AutoAdAccessibilityService,
         rect: Rect,
         allowBlacklist: Boolean = true,
@@ -2307,8 +2420,10 @@ class AdCloserHandler(
         lastAdClickTimeMs = now
         // 記錄最近一次點擊是否位於左上角（若隨後觸發外部跳轉，用於封鎖本支廣告的左上角區域）
         lastLeftCornerClickTimeMs = if (isInLeftCornerZone(pt.x, pt.y)) now else 0L
-        clickedHistory.add(pt)
-        val nearbyClicks = countNearbyPoints(clickedHistory, pt)
+        if (allowBlacklist) {
+            clickedHistory.add(pt)
+        }
+        val nearbyClicks = if (allowBlacklist) countNearbyPoints(clickedHistory, pt) else 0
         val isGeoX = isGeoXTarget(effectiveLabel)
         val isCornerOcrX = effectiveLabel?.startsWith("OCR-角落") == true
         val cornerNearbyClicks = if (isCornerOcrX) {
@@ -2319,15 +2434,21 @@ class AdCloserHandler(
         }
         val isHighConfidence = isHighConfidenceAdTarget(effectiveLabel)
         if (allowBlacklist) {
-            // OCR-角落[X] 僅比對專屬點擊歷史，避免前階段 Skip/▶| 歷史點導致首次點擊 X 即被誤認 repeat=2 封鎖；
-            // 若真實連點 2 次 OCR-角落[X] 仍無效，立即封鎖以免遮蔽下方真正圓形 (X)；
+            // OCR-角落[X] 僅比對專屬點擊歷史，避免前階段 Skip/▶| 歷史點導致首次點擊 X 即被誤認 repeat=2 封鎖，
+            // 且絕不可誤觸非高可信分枝導致 repeat=1 自鎖；
             // 幾何 X 在已發生過外部重定向時亦縮短為 2 次即封鎖，否則保留 3 次；其餘非高可信目標保留 4 次
             val geoLimit = if (redirectCount > 0 || redirectPointCounts.isNotEmpty()) 2 else 3
-            if ((isCornerOcrX && cornerNearbyClicks >= 2) ||
+            val hitRepeatBlacklist = (isCornerOcrX && cornerNearbyClicks >= 2) ||
                 (isGeoX && nearbyClicks >= geoLimit) ||
-                (!isHighConfidence && nearbyClicks >= 4)
-            ) {
+                (!isHighConfidence && !isCornerOcrX && nearbyClicks >= 4)
+            if (hitRepeatBlacklist) {
                 addBlacklistPoint(pt)
+                if (!isCornerOcrX &&
+                    effectiveLabel?.contains("略過鈕(▶|)") == true &&
+                    redirectPointCounts.none { hypot((it.x - pt.x).toDouble(), (it.y - pt.y).toDouble()) < 30.0 }
+                ) {
+                    visualRepeatBlacklistPoint = pt
+                }
                 val diagCount = if (isCornerOcrX) cornerNearbyClicks else nearbyClicks
                 lastBlacklistedEventDiag = "pt=(${pt.x},${pt.y}) | src=${effectiveLabel ?: "unknown"}(repeat=$diagCount) | elapsed=${getElapsedSeconds()}s | redir=$redirectCount"
             }
@@ -2419,7 +2540,9 @@ class AdCloserHandler(
         // 由於抽抽樂與賓果視窗內嵌原生廣告橫幅常帶「立即下載 / Google Play / AD」，必須在 0D 一票否決前即先行放行，
         // 徹底防止已回到抽抽樂畫面仍誤判為廣告播放長達 51–66 秒！
         val hasTopLotteryTitle = ocrItems.any { item ->
-            item.bounds.centerY() < sh * 0.25f && item.text.replace(" ", "").contains("抽抽樂")
+            val t = item.text.replace(" ", "")
+            item.bounds.centerY() < sh * 0.25f &&
+                (t.contains("抽抽樂") || t.contains("抽曲樂") || t.contains("抽抽楽"))
         }
         val hasLotteryBodyMarker = ocrItems.any { item ->
             val t = item.text.replace(" ", "")

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
+import android.os.PowerManager
 import com.linewalk.autoad.config.AppConfig
 import com.linewalk.autoad.service.AutoAdAccessibilityService
 import com.linewalk.autoad.tasks.BingoTask
@@ -234,6 +235,8 @@ class AutomationEngine private constructor(private val context: Context) {
     private var lastViewportMetricsCache: ScreenViewportCalibrator.ViewportMetrics? = null
     private var lastCapturedScreenWidth: Int = 0
     private var lastCapturedScreenHeight: Int = 0
+    private var keepScreenWakeLock: PowerManager.WakeLock? = null
+    internal var isKeepScreenWakeLockActive: Boolean = false
 
     // 廣告載入錯誤與無庫存計數守護
     internal var adLoadErrorCountPerTab: MutableMap<MainTab, Int> = mutableMapOf()
@@ -448,6 +451,7 @@ class AutomationEngine private constructor(private val context: Context) {
             isRunning = true,
             currentRound = currentRound
         )
+        refreshKeepScreenWakeLock()
 
         loopJob = scope.launch {
             while (isActive) {
@@ -486,6 +490,7 @@ class AutomationEngine private constructor(private val context: Context) {
         lastSelfForegroundLogMs = 0L
         lastUserOpenedSettingsMs = 0L
         lastUserSettingsInteractionMs = 0L
+        releaseKeepScreenWakeLock()
         _uiStatus.value = _uiStatus.value.copy(
             isRunning = false,
             state = EngineState.IDLE,
@@ -595,7 +600,39 @@ class AutomationEngine private constructor(private val context: Context) {
         }
     }
 
+    internal fun refreshKeepScreenWakeLock() {
+        try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            if (keepScreenWakeLock == null) {
+                @Suppress("DEPRECATION")
+                keepScreenWakeLock = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE,
+                    "LineWalkAutoAd:PatrolKeepScreenOn"
+                ).apply {
+                    setReferenceCounted(false)
+                }
+            }
+            keepScreenWakeLock?.acquire(KEEP_SCREEN_WAKELOCK_TIMEOUT_MS)
+            isKeepScreenWakeLockActive = true
+        } catch (_: Throwable) {
+        }
+    }
+
+    internal fun releaseKeepScreenWakeLock() {
+        try {
+            keepScreenWakeLock?.let { wl ->
+                if (wl.isHeld) {
+                    wl.release()
+                }
+            }
+        } catch (_: Throwable) {
+        } finally {
+            isKeepScreenWakeLockActive = false
+        }
+    }
+
     private fun pauseForLockscreenStandby(sourceLabel: String, reasonDetail: String = "") {
+        releaseKeepScreenWakeLock()
         externalAppTicks = 0
         nonGameScreenTicks = 0
         nonMainScreenIdleTicks = 0
@@ -632,6 +669,7 @@ class AutomationEngine private constructor(private val context: Context) {
             pauseForLockscreenStandby(fgPkg ?: "keyguard", lockReason)
             return
         }
+        refreshKeepScreenWakeLock()
         if (AppConfig.isGamePackage(fgPkg)) {
             val nowGame = System.currentTimeMillis()
             lastGameForegroundTimeMs = nowGame
@@ -849,7 +887,7 @@ class AutomationEngine private constructor(private val context: Context) {
             AppConfig.isPlayStoreOrBrowserPackage(externalPkg)
         val isExpectedSkipLabel = lastClickedLabel != null && (
             lastClickedLabel.contains("Google Play", ignoreCase = true) ||
-            (!lastClickedLabel.startsWith("右上角") && (
+            (!lastClickedLabel.startsWith("右上角") && !lastClickedLabel.startsWith("Meta預覽") && (
                 lastClickedLabel.contains("略過") ||
                 lastClickedLabel.contains("快轉")
             ))
@@ -997,7 +1035,8 @@ class AutomationEngine private constructor(private val context: Context) {
                         FloatingOverlayService.isInsideOverlay(x, y) ||
                         y < screenBitmap.height * 0.08f
                     },
-                    isRelaxed = false
+                    isRelaxed = false,
+                    includeLeftZone = true
                 )
                 if (geoMatch != null) {
                     appendLog("[防護] 外部畫面偵測到幾何廣告關閉鈕 (${geoMatch.label})，安全點擊關閉")
@@ -1150,6 +1189,18 @@ class AutomationEngine private constructor(private val context: Context) {
     ) {
         val sw = screenBitmap.width
         val sh = screenBitmap.height
+
+        // 00. 橫向全螢幕畫面絕對防護：《LINE 散步趣》僅支援直向操作，若於巡邏期間出現橫向全螢幕，代表正顯示全螢幕廣告，立即切換至廣告監控安全關閉！
+        if (sw > sh) {
+            appendLog("[廣告] 巡邏期間偵測到橫向全螢幕畫面 (${sw}x${sh})，自動切換至廣告監控模式安全關閉！")
+            adCloserHandler.onEnterAdMode()
+            transitionTo(
+                EngineState.AD_WATCHING,
+                "偵測到橫向全螢幕廣告，安全監控中...",
+                "[廣告] 橫向廣告監控中..."
+            )
+            return
+        }
 
         // 0. 最優先檢查：是否跳出「無法載入廣告 / 請稍後再試。」或網路連線錯誤提示彈窗！
         val adErrorClose = ocrRecognizer.findAdLoadErrorCloseButton(screenBitmap, ocrItems)
@@ -1319,6 +1370,22 @@ class AutomationEngine private constructor(private val context: Context) {
                 "[完成] 已點掉領獎完成 [關閉] 按鈕，準備檢查下一項...",
                 "[完成] 已點關閉，繼續檢查..."
             )
+            return
+        }
+
+        // A-0. 檢查遊戲活動／週年慶前景彈窗（下方帶「今天不再顯示」，右上角帶白色 [X] 按鈕）
+        val announcementCloseBtn = ocrRecognizer.findInGameAnnouncementModalCloseButton(screenBitmap, ocrItems)
+        if (announcementCloseBtn != null) {
+            nonGameScreenTicks = 0
+            if (checkClickCircuitBreaker(service, "活動公告彈窗[X]", announcementCloseBtn)) {
+                delay(600)
+                return
+            }
+            appendLog("[介面] 偵測到遊戲活動公告彈窗（今天不再顯示），點擊右上角 [X] 關閉 ${formatPointCoord(announcementCloseBtn, sw, sh)}")
+            FloatingOverlayService.clickWithOverlayPassthrough(announcementCloseBtn) {
+                service.clickRect(announcementCloseBtn, allowTopSafeZone = true)
+            }
+            delay(400)
             return
         }
 
@@ -4795,6 +4862,7 @@ class AutomationEngine private constructor(private val context: Context) {
         internal const val SELF_FG_RECOVER_WINDOW_MS = 60_000L
         internal const val SELF_FG_MAX_RECOVERS_PER_WINDOW = 3
         internal const val SELF_FG_STABLE_GAME_RESET_MS = 10_000L
+        internal const val KEEP_SCREEN_WAKELOCK_TIMEOUT_MS = 5 * 60 * 1000L
 
         @Volatile
         private var INSTANCE: AutomationEngine? = null
