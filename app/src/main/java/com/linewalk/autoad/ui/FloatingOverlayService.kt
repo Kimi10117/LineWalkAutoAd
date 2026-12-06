@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -65,6 +66,12 @@ class FloatingOverlayService : Service() {
         private set
     internal var statusDot: ImageView? = null
         private set
+    internal var orientationLockView: View? = null
+        private set
+    internal var orientationLockParams: WindowManager.LayoutParams? = null
+        private set
+    internal var isPortraitLockActive: Boolean = false
+        private set
     private var bgDrawable: GradientDrawable? = null
 
     override fun onCreate() {
@@ -92,6 +99,8 @@ class FloatingOverlayService : Service() {
             activeInstance = null
         }
         serviceScope.cancel()
+        detachOrientationLockOverlay()
+        isPortraitLockActive = false
         overlayScreenBounds.setEmpty()
         rootView?.let {
             try {
@@ -547,6 +556,7 @@ class FloatingOverlayService : Service() {
         serviceScope.launch {
             engine.uiStatus.collectLatest { status ->
                 syncKeepScreenOnFlag(shouldKeepScreenOn(status))
+                syncPortraitOrientationLock(shouldLockPortrait(status))
                 if (status.isRunning && !wasRunning) {
                     setCollapsedState(true)
                 }
@@ -636,6 +646,70 @@ class FloatingOverlayService : Service() {
         }
     }
 
+    /**
+     * 動態同步系統級直向螢幕鎖定：巡邏運行中且非鎖屏待機時，同時為懸浮窗與獨立 1x1 透明穿透圖層鎖定 SCREEN_ORIENTATION_PORTRAIT，
+     * 防止橫向廣告或感測器導致畫面旋轉，亦避免點擊穿透暫時隱藏主懸浮窗時出現旋轉空窗期；停止或鎖屏時立即解除。
+     */
+    internal fun syncPortraitOrientationLock(lockPortrait: Boolean) {
+        val v = rootView
+        val lp = layoutParams
+        val desiredOrientation = if (lockPortrait) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        if (v != null && lp != null && lp.screenOrientation != desiredOrientation) {
+            lp.screenOrientation = desiredOrientation
+            try {
+                windowManager.updateViewLayout(v, lp)
+            } catch (_: Exception) {}
+        }
+
+        if (lockPortrait) {
+            if (orientationLockView == null) {
+                val lockView = View(this).apply {
+                    setBackgroundColor(Color.TRANSPARENT)
+                    visibility = View.VISIBLE
+                }
+                val lockParams = WindowManager.LayoutParams(
+                    1,
+                    1,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    x = 0
+                    y = 0
+                    screenOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
+                try {
+                    windowManager.addView(lockView, lockParams)
+                    orientationLockView = lockView
+                    orientationLockParams = lockParams
+                } catch (_: Exception) {
+                }
+            }
+        } else {
+            detachOrientationLockOverlay()
+        }
+        isPortraitLockActive = lockPortrait
+    }
+
+    private fun detachOrientationLockOverlay() {
+        val lockView = orientationLockView
+        if (lockView != null) {
+            try {
+                windowManager.removeView(lockView)
+            } catch (_: Exception) {
+            }
+        }
+        orientationLockView = null
+        orientationLockParams = null
+    }
+
     private fun startForegroundNotification() {
         val channelId = "line_walk_auto_ad_overlay"
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -691,6 +765,10 @@ class FloatingOverlayService : Service() {
         }
 
         internal fun shouldKeepScreenOn(status: com.linewalk.autoad.engine.EngineUiStatus): Boolean {
+            return status.isRunning && !isLockscreenStandbyStatus(status)
+        }
+
+        internal fun shouldLockPortrait(status: com.linewalk.autoad.engine.EngineUiStatus): Boolean {
             return status.isRunning && !isLockscreenStandbyStatus(status)
         }
 

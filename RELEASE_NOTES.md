@@ -1,13 +1,46 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
-- 版本名稱：v1.15.99
-- 版本代碼：versionCode 132, versionName "1.15.99"
+- 版本名稱：v1.15.100
+- 版本代碼：versionCode 133, versionName "1.15.100"
 - 發布類型：正式版本 (Release)
 
 ---
 
 ## 概述
+本版本針對「開啟自動點擊／巡邏時強制直向螢幕、不得轉向」需求，於懸浮視窗服務與主畫面新增系統級雙層直向鎖定機制，防止橫向廣告或裝置感測器觸發螢幕旋轉；當停止點擊、進入鎖屏／AOD 待機或關閉懸浮窗時即自動解除鎖定，並完整保留橫向畫面防誤判縱深防禦。
+
+> 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
+
+---
+
+## 主要更新內容
+
+### 1. `FloatingOverlayService` 系統級雙層強制直向鎖定
+- **純判斷條件 `shouldLockPortrait(status)`**：與螢幕常亮同步，當 `status.isRunning && !isLockscreenStandbyStatus(status)` 時啟用直向鎖定；停止運行或進入鎖屏／AOD 待機時立即釋放。
+- **主懸浮窗 + 獨立 1x1 透明穿透圖層 (`orientationLockView`)**：
+  - `syncPortraitOrientationLock()` 同步為主懸浮窗 `layoutParams.screenOrientation` 與獨立 1x1 `TYPE_APPLICATION_OVERLAY` 視窗鎖定 `ActivityInfo.SCREEN_ORIENTATION_PORTRAIT`。
+  - 獨立圖層採用 `FLAG_NOT_FOCUSABLE or FLAG_NOT_TOUCHABLE or FLAG_LAYOUT_IN_SCREEN` 與 `Color.TRANSPARENT` / `PixelFormat.TRANSLUCENT`，確保 `clickWithOverlayPassthrough` 暫時隱藏主懸浮窗執行底層點擊期間仍維持強制直向且不阻擋任何手勢，服務銷毀時透過 `detachOrientationLockOverlay()` 完整移除。
+
+### 2. `MainActivity` 動態直向鎖定同步
+- 新增 `syncActivityPortraitLock(status)`，於 `onResume()` 與 `observeEngineStatus()` 隨引擎運行與鎖屏待機狀態動態切換 `requestedOrientation`（`SCREEN_ORIENTATION_PORTRAIT` / `SCREEN_ORIENTATION_UNSPECIFIED`）。
+- 保留 `v1.15.99` 於 `AutomationEngine` 與 `OcrRecognizer` 的 `sw > sh` 橫向防誤判縱深防禦。
+
+---
+
+## 建置與測試驗證
+- **目標 Gradle 單元測試 (`:app:testDebugUnitTest --tests "com.linewalk.autoad.test.v115100.*" --tests "com.linewalk.autoad.test.v1159*" --tests "com.linewalk.autoad.test.v1158*" --tests "com.linewalk.autoad.util.UpdateCheckerTest" --rerun-tasks --no-daemon`)**：22 個測試類別、97 項測試全數通過 (0 failures / 0 errors / 0 skipped)，含新增 `V1_15_100SimulationTest` 4 項測試（本目標測試範圍未包含舊版 m1/tier1/tier2 測試）。
+- **Python 壓力測試 (`stress_harness_m1.py` / `m2.py` / `m3.py`)**：全數以 exit code 0 通過。
+- **正式簽章建置 (`:app:assembleRelease`)**：建置成功，產出已簽章 `app-release.apk`。
+
+---
+
+## 歷史版本資訊 (v1.15.99)
+- 版本名稱：v1.15.99
+- 版本代碼：versionCode 132, versionName "1.15.99"
+- 發布類型：正式版本 (Release)
+
+### 概述
 本版本針對 Flip 5 與 S24FE 兩款實機日誌及截圖進行深度分析與全面修復，解決以下七大核心問題：
 1. 巡邏期間系統級螢幕恆亮 `WAKE_LOCK` 防休眠鎖屏機制
 2. 獎勵領取彈窗誤判橫向畫面與抽抽樂共用橫幅導致無限迴圈或無法關閉

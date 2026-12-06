@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -91,6 +92,7 @@ class MainActivity : AppCompatActivity() {
         syncRuntimeControlsFromConfig()
         refreshPermissionStatus()
         syncActivityKeepScreenOn(engine.uiStatus.value)
+        syncActivityPortraitLock(engine.uiStatus.value)
         engine.onMainActivityResumedWhileRunning()
     }
 
@@ -433,6 +435,7 @@ class MainActivity : AppCompatActivity() {
                     engine.uiStatus.collectLatest { status ->
                         latestUiStatus = status
                         syncActivityKeepScreenOn(status)
+                        syncActivityPortraitLock(status)
                         renderLiveLogs(status)
                         refreshPermissionStatus()
                     }
@@ -446,6 +449,17 @@ class MainActivity : AppCompatActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    internal fun syncActivityPortraitLock(status: EngineUiStatus) {
+        val targetOrientation = if (FloatingOverlayService.shouldLockPortrait(status)) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        if (requestedOrientation != targetOrientation) {
+            requestedOrientation = targetOrientation
         }
     }
 
