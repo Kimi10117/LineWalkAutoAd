@@ -1135,6 +1135,18 @@ class AdCloserHandler(
             return AdStepResult.StillCountingDown(remainingSec, elapsedSec)
         }
 
+        // 多段式廣告（如 Meta/Google Ad 2 of 2）：偵測進入第 2 則以上時自動延長 Watchdog 15s 寬限並清除第一段點擊歷史
+        val isSecondOrLaterAdPod = ocrItems.any { item ->
+            val t = item.text.trim()
+            Regex("""\bAd\s*[2-9]\s*of\s*[2-9]\b""", RegexOption.IGNORE_CASE).containsMatchIn(t) ||
+                t.contains("第2則廣告") ||
+                t.contains("第 2 則廣告")
+        }
+        if (isSecondOrLaterAdPod && !nextAdPodGraceExtended) {
+            hasAdActuallyShown = true
+            onNextAdPodClicked()
+        }
+
         // 4. 【最高優先：檢查是否有明確的「略過/跳過」按鈕（一旦略過出現立即秒點，絕不拖延等廣告播完）】
         // 4. 【最高優先：檢查是否有明確的「略過/跳過」按鈕（一旦略過出現立即秒點，絕不拖延等廣告播完）】
         // 4A. 無障礙節點樹中的明確略過按鈕 (node.text/desc/id 包含 略過/跳過/Skip/Close)

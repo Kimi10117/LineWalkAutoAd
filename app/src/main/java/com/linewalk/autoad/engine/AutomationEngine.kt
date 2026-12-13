@@ -182,6 +182,9 @@ class AutomationEngine private constructor(private val context: Context) {
     private var lotteryFiftyDrawAttempts = 0
     private var lotteryFreeDrawAttempts = 0
     private var lotteryFiveDrawAttempts = 0
+    internal var lastLotteryDrawAction: String? = null
+    internal var consecutiveFiveDrawLoadTimeouts: Int = 0
+    internal var fiveDrawTimeoutCooldownUntilMs: Long = 0L
     var isMissionCompleted = false
         internal set
     internal var missionOpenCycleCount = 0
@@ -406,6 +409,9 @@ class AutomationEngine private constructor(private val context: Context) {
         subDialogOpenAttempts = 0
         isLotteryCompleted = false
         resetLotterySessionState(resetCloseAttempts = true)
+        lastLotteryDrawAction = null
+        consecutiveFiveDrawLoadTimeouts = 0
+        fiveDrawTimeoutCooldownUntilMs = 0L
         timeTask.hasTriedBonusBerryInCurrentStay = false
         isMissionCompleted = false
         missionOpenCycleCount = 0
@@ -483,6 +489,9 @@ class AutomationEngine private constructor(private val context: Context) {
         consecutiveWatchdogTimeouts = 0
         inGameLinePromoRetryCount = 0
         syntheticRewardModalSuppressUntilMs = 0L
+        lastLotteryDrawAction = null
+        consecutiveFiveDrawLoadTimeouts = 0
+        fiveDrawTimeoutCooldownUntilMs = 0L
         lastLockscreenStandbyLogMs = 0L
         lastLockscreenStandbyTimeMs = 0L
         selfFgEnteredAtMs = 0L
@@ -2242,6 +2251,11 @@ class AutomationEngine private constructor(private val context: Context) {
 
         // 0. 嚴格檢查是否處於抽獎中獎結果畫面（排除抽抽樂主面板「完成任務 即可獲得 大量金幣!!」推廣橫幅）
         val hasLotteryResultContext = lotteryTask.isLotteryWinResultScreen(ocrItems, sh, screenBitmap)
+        if (hasLotteryResultContext && lastLotteryDrawAction?.contains("5張") == true) {
+            consecutiveFiveDrawLoadTimeouts = 0
+            fiveDrawTimeoutCooldownUntilMs = 0L
+            lastLotteryDrawAction = null
+        }
 
         // 0A. 抽獎結果畫面中：若尚未點擊看廣告獲票，【最高優先】尋找並點擊綠色按鈕 [▶ [抽獎] x1 獲得]！
         if (hasLotteryResultContext && !hasClickedLotteryAdReward) {
@@ -2327,7 +2341,9 @@ class AutomationEngine private constructor(private val context: Context) {
 
         // 1. 依使用者規則尋找：【第一優先：50抽】->【第二順位：免費抽】->【第三順位：5張抽1次】
         val rawDrawTarget = lotteryTask.findTargetDrawButton(screenBitmap, ocrItems, templateMatcher)
-        val effectiveDrawTarget: Pair<String, Rect>? = when {
+        val nowForFiveCooldown = System.currentTimeMillis()
+        val isFiveDrawInTimeoutCooldown = nowForFiveCooldown < fiveDrawTimeoutCooldownUntilMs
+        val candidateDrawTarget: Pair<String, Rect>? = when {
             rawDrawTarget == null -> null
             rawDrawTarget.first.contains("50張") && lotteryFiftyDrawAttempts >= 2 -> {
                 appendLog("[抽獎]【抽抽樂】50抽已嘗試 $lotteryFiftyDrawAttempts 次，轉向檢查免費抽或 5 張抽 1 次！")
@@ -2350,10 +2366,19 @@ class AutomationEngine private constructor(private val context: Context) {
             }
             else -> rawDrawTarget
         }
+        val effectiveDrawTarget = if (candidateDrawTarget != null && candidateDrawTarget.first.contains("5張") && isFiveDrawInTimeoutCooldown) {
+            val remainMin = ((fiveDrawTimeoutCooldownUntilMs - nowForFiveCooldown) / 60_000L).coerceAtLeast(1L)
+            appendLog("[抽獎]【抽抽樂】5張抽一次 仍在載入逾時冷卻中（剩餘約 ${remainMin} 分鐘），略過並結束本輪抽獎")
+            currentPhaseEmptyTicks = 3
+            null
+        } else {
+            candidateDrawTarget
+        }
 
         if (effectiveDrawTarget != null) {
             hasClickedLotteryAdReward = false
             currentPhaseEmptyTicks = 0
+            lastLotteryDrawAction = effectiveDrawTarget.first
             appendLog("[抽獎]【抽抽樂】依規則點擊：${effectiveDrawTarget.first}")
             FloatingOverlayService.clickWithOverlayPassthrough(effectiveDrawTarget.second) {
                 service.clickRect(effectiveDrawTarget.second)
@@ -3318,6 +3343,9 @@ class AutomationEngine private constructor(private val context: Context) {
         subDialogOpenAttempts = 0
         isLotteryCompleted = false
         resetLotterySessionState(resetCloseAttempts = true)
+        lastLotteryDrawAction = null
+        consecutiveFiveDrawLoadTimeouts = 0
+        fiveDrawTimeoutCooldownUntilMs = 0L
         timeTask.hasTriedBonusBerryInCurrentStay = false
         isMissionCompleted = false
         checkedMissionTabs.clear()
@@ -4112,6 +4140,14 @@ class AutomationEngine private constructor(private val context: Context) {
                     } else if (lotteryTask.isLotteryDialogOpen(ocrItems, sh)) {
                         isLotteryCompleted = true
                         lotteryDialogCloseAttempts = 0
+                        if (lastLotteryDrawAction?.contains("5張") == true) {
+                            consecutiveFiveDrawLoadTimeouts++
+                            if (consecutiveFiveDrawLoadTimeouts >= 2) {
+                                fiveDrawTimeoutCooldownUntilMs = System.currentTimeMillis() + FIVE_DRAW_TIMEOUT_COOLDOWN_MS
+                                appendLog("[逾時] 5張抽一次 連續 $consecutiveFiveDrawLoadTimeouts 次廣告載入逾時，啟動 15 分鐘退避冷卻（期間仍正常檢查 50抽與免費抽）！")
+                            }
+                        }
+                        lastLotteryDrawAction = null
                         val closeBtn = lotteryTask.getCloseButtonBounds(sw, sh, ocrItems, screenBitmap)
                         FloatingOverlayService.clickWithOverlayPassthrough(closeBtn) {
                             service.clickRect(closeBtn, allowTopSafeZone = true)
@@ -4908,6 +4944,7 @@ class AutomationEngine private constructor(private val context: Context) {
         internal const val SELF_FG_MAX_RECOVERS_PER_WINDOW = 3
         internal const val SELF_FG_STABLE_GAME_RESET_MS = 10_000L
         internal const val KEEP_SCREEN_WAKELOCK_TIMEOUT_MS = 5 * 60 * 1000L
+        internal const val FIVE_DRAW_TIMEOUT_COOLDOWN_MS = 15 * 60 * 1000L
 
         @Volatile
         private var INSTANCE: AutomationEngine? = null

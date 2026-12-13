@@ -1,13 +1,46 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
-- 版本名稱：v1.15.101
-- 版本代碼：versionCode 134, versionName "1.15.101"
+- 版本名稱：v1.15.102
+- 版本代碼：versionCode 135, versionName "1.15.102"
 - 發布類型：正式版本 (Release)
 
 ---
 
 ## 概述
+本版本依據 Flip 5 `v1.15.101` 實機 83 輪（2.5 小時）長跑日誌進行精準優化：前版六大修復已驗證實現 0 斷路器、0 遊戲頁卡死、0 鎖屏與 0 錯誤，本版針對日誌中剩餘的兩項效率與看門狗損耗進行全面強化：
+
+> 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
+
+---
+
+## 主要更新內容
+
+### 1. 抽抽樂 `5張抽一次` 連續廣告載入逾時 15 分鐘退避冷卻
+- **`AutomationEngine`**：
+  - 新增 `FIVE_DRAW_TIMEOUT_COOLDOWN_MS`（15 分鐘）、`lastLotteryDrawAction`、`consecutiveFiveDrawLoadTimeouts` 與 `fiveDrawTimeoutCooldownUntilMs`。
+  - 當 `5張抽一次` 連續觸發 2 次「廣告伺服器載入逾時（超過 18 秒）」時，立即啟動 15 分鐘退避冷卻，跨輪次有效避開無效 18 秒空等，且冷卻期間仍持續正常檢查與執行 `50張抽一次` 及 `免費看廣告抽一次`。
+  - 一旦 `5張抽一次` 實際成功進入中獎結果畫面（或手動重啟），立即歸零連續逾時計數與冷卻時間。
+
+### 2. 多段式廣告 (`Ad 2 of 2`) 自動延長看門狗寬限 15 秒
+- **`AdCloserHandler.processAdTick()`**：
+  - 偵測到畫面上出現 `"Ad 2 of 2"`（及 `"Ad 2..9 of 2..9"`／`"第2則廣告"`）等第二段以上多段式廣告時，自動觸發 `onNextAdPodClicked()`，立即延長 Watchdog 計時上限 15 秒（例如 `65s -> 80s`），並清除第一段點擊與黑名單歷史，防止第二段廣告於中途遭提前強退。
+
+---
+
+## 建置與測試驗證
+- **目標 Gradle 單元測試 (`:app:testDebugUnitTest --tests "com.linewalk.autoad.test.v115102.*" --tests "com.linewalk.autoad.test.v115101.*" --tests "com.linewalk.autoad.test.v115100.*" --tests "com.linewalk.autoad.test.v1159*" --tests "com.linewalk.autoad.test.v1158*" --tests "com.linewalk.autoad.util.UpdateCheckerTest" --rerun-tasks --no-daemon`)**：24 個測試類別、108 項測試全數通過 (0 failures / 0 errors / 0 skipped)，含新增 `V1_15_102SimulationTest` 4 項測試（本目標測試範圍未包含舊版 m1/tier1/tier2 測試）。
+- **Python 壓力測試 (`stress_harness_m1.py` / `m2.py` / `m3.py`)**：全數以 exit code 0 通過。
+- **正式簽章建置 (`:app:assembleRelease`)**：建置成功，產出已簽章 `app-release.apk`。
+
+---
+
+## 歷史版本資訊 (v1.15.101)
+- 版本名稱：v1.15.101
+- 版本代碼：versionCode 134, versionName "1.15.101"
+- 發布類型：正式版本 (Release)
+
+### 概述
 本版本針對 Flip 5（9 份實機日誌與 2 張截圖）及 S24FE（1 份日誌與 1 張截圖）於 `v1.15.100` 運行期間出現之六大問題進行深度根因修復，全面解決【遊戲】分頁空點卡死、抽抽樂載入逾時死循環、右上角韓文廣告 `[Google Play ▶|]` 略過失敗、Meta 網頁預覽右角 `X` 遭封鎖、Chrome 分頁／Instagram 通話誤觸以及已回主畫面看門狗誤踢：
 
 > 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
