@@ -95,9 +95,20 @@ class NodeInspector {
                         val isCountingDown = COUNTDOWN_HINTS.any {
                             text.contains(it) || desc.contains(it)
                         }
-                        val isExcluded = EXCLUDE_TEXTS.any {
-                            text.contains(it, ignoreCase = true) || desc.contains(it, ignoreCase = true)
-                        } || viewId.contains("adjoe")
+                        val isInstagramCallOrBottomControl = nodePkg == "com.instagram.android" && cy > (screenHeight * 0.75f).toInt()
+                        val isCallControlViewId = viewId.contains("camera_button") ||
+                            viewId.contains("audio_button") ||
+                            viewId.contains("mic_button") ||
+                            viewId.contains("hangup") ||
+                            viewId.contains("end_call") ||
+                            viewId.contains("video_call") ||
+                            (viewId.contains("call_") && !viewId.contains("callback"))
+                        val isExcluded = isInstagramCallOrBottomControl ||
+                            isCallControlViewId ||
+                            EXCLUDE_TEXTS.any {
+                                text.contains(it, ignoreCase = true) || desc.contains(it, ignoreCase = true)
+                            } ||
+                            viewId.contains("adjoe")
                         val isBareHostContainerClose = !isFullScreenAd &&
                             viewId.endsWith("close_button_container") &&
                             text.isEmpty() &&
@@ -261,7 +272,8 @@ class NodeInspector {
             "遊玩", "輕鬆", "adjoe", "Sponsored", "line points game",
             "開啟商店", "前往商店", "安裝", "下載", "立即下載", "免費下載",
             "去逛逛", "立即購買", "立即預訂", "BOOK", "SHOP", "INSTALL", "DOWNLOAD",
-            "限時動態", "關閉限時動態匣", "動態消息", "粉絲專頁", "分享這則"
+            "限時動態", "關閉限時動態匣", "動態消息", "粉絲專頁", "分享這則",
+            "最近關閉", "最近開閉", "分頁", "關閉視訊", "關閉麥克風", "結束通話", "掛斷", "通話", "響鈴中"
         ) + OcrRecognizer.AD_BAIT_PROMO_KEYWORDS).distinct()
     }
 }

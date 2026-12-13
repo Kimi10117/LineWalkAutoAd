@@ -639,6 +639,54 @@ class AdCloserHandler(
             }
         }
 
+        // 1A-0. 【外部來電／通話畫面零誤觸保護】
+        // 避免將 Instagram 等通訊／社群 App 之語音或視訊通話介面誤認為廣告並點擊「關閉視訊 / 關閉麥克風 / 結束通話」，
+        // 偵測到通話介面時立即停止巡邏以保護使用者通話安全。
+        val isIncomingOrActiveCallScreen = fgPkg == "com.instagram.android" && (
+            ocrItems.any { item ->
+                val t = item.text.replace(" ", "")
+                t.contains("響鈴中") || t.contains("通話中") || t.contains("視訊通話") ||
+                    t.contains("結束通話") || t.contains("關閉視訊") || t.contains("接聽")
+            } || nodeInspector.findNodeByKeywords(
+                root = service.getSafeRootNode(),
+                keywords = listOf("關閉視訊", "關閉麥克風", "結束通話"),
+                screenWidth = sw,
+                screenHeight = sh
+            ) != null
+        )
+        if (isIncomingOrActiveCallScreen) {
+            return AdStepResult.ReturnedToGame(null, "偵測到外部通話畫面")
+        }
+
+        // 1A-0B. 【Chrome 一般瀏覽器分頁／新分頁／歷史紀錄安全逃脫】
+        // 因 Chrome Custom Tabs 與正規 Chrome App 共用 com.android.chrome 套件名稱，
+        // 當誤跳轉至 Chrome 一般瀏覽器畫面（顯示「搜尋 Google 或輸...」「最近關閉的分頁」等）時，
+        // 禁止點擊「最近關閉的分頁」，改為直接返回或強拉回散步趣主畫面！
+        val isChromeRegularBrowserUi = fgPkg == "com.android.chrome" && ocrItems.any { item ->
+            val compact = item.text.replace(" ", "")
+            compact.contains("最近關閉的分頁") ||
+                compact.contains("最近開閉的分頁") ||
+                compact.contains("最近關閉的分真") ||
+                compact.contains("最近開閉的") ||
+                compact.contains("搜尋Google或輸", ignoreCase = true) ||
+                compact.contains("新增分頁") ||
+                compact.contains("新增無痕分頁") ||
+                compact.contains("上次同步處理")
+        }
+        if (isChromeRegularBrowserUi) {
+            hasAdActuallyShown = true
+            markRecentRedirect()
+            socialLandingPageTicks++
+            if (socialLandingPageTicks >= 2) {
+                socialLandingPageTicks = 0
+                return AdStepResult.ForceBringGameToFront(elapsedSec, "com.android.chrome", "CHROME_BROWSER_UI_REDIRECT")
+            }
+            if (!service.safeNavigateBack(minIntervalMs = 500L, allowInGame = false, forceEscapeAdPackage = true)) {
+                logThrottledBackReject(service, "Chrome一般分頁返回鍵")
+            }
+            return AdStepResult.RedirectRecovered("com.android.chrome")
+        }
+
         // 1A. 防迷路檢查：若誤觸跳轉到 Google Play 商店或外部瀏覽器/Chrome Custom Tabs，立即按 BACK 並標記跳轉恢復
         val isExternal = fgPkg != null && AppConfig.isRedirectPackage(fgPkg) && !isAd
         val hasBrowserTitle = !isAd && !isGame && ocrItems.any { item ->
@@ -652,10 +700,22 @@ class AdCloserHandler(
             )
         }
 
+        val hasNonAdSocialFeature = ocrItems.any { item ->
+            val t = item.text.replace(" ", "")
+            t.contains("發送訊息") || t.contains("追蹤中") || t.contains("粉絲") ||
+                t.contains("限時動態") || t.contains("連續短片") || t == "貼文"
+        }
+        val hasExplicitAdFeatureForSocialGuard = ocrItems.any { item ->
+            val t = item.text
+            t.contains("Sponsored", ignoreCase = true) || t.contains("贊助") ||
+                t.contains("立即下載") || t.contains("安裝") || t.contains("安装") ||
+                Regex("""\bAd\s*\d*\b""", RegexOption.IGNORE_CASE).containsMatchIn(t)
+        }
         val isSocialAppPkg = fgPkg != null && (
-            fgPkg.contains("facebook", ignoreCase = true) ||
-            fgPkg.contains("instagram", ignoreCase = true)
-        ) && !AppConfig.isAdPackage(fgPkg)
+            (fgPkg.contains("facebook", ignoreCase = true) || fgPkg.contains("instagram", ignoreCase = true)) &&
+                !AppConfig.isAdPackage(fgPkg) ||
+                (fgPkg == "com.instagram.android" && hasNonAdSocialFeature && !hasExplicitAdFeatureForSocialGuard)
+            )
 
         val hasGameOrSubDialogMarkers = ocrItems.any { item ->
             val t = item.text.replace(" ", "")
@@ -1278,6 +1338,57 @@ class AdCloserHandler(
                 recordAndClick(service, targetRect, allowBlacklist = false)
                 return AdStepResult.ClickedCloseOrSkip("左上角[▶| Google Play]略過鈕", targetRect)
             }
+
+            // 同步支援韓系／Playable 廣告位於右上角頂欄的 [Google Play ▶|] 略過膠囊按鈕：
+            // 僅在偵測到膠囊右側附帶略過符號 (▶| / >| / >> / ▶) 或同列右側檢測到 ▶| 圖示時精準點擊右側 ▶| 區域，避免誤觸純商店安裝按鈕。
+            val topRightPill = if (elapsedSec >= 4 && topRightStoreGateClicks < 2 && !hasTopRightRedirectPoint()) {
+                findTopRightGooglePlaySkipPill(ocrItems, sw, sh)
+            } else {
+                null
+            }
+            if (topRightPill != null) {
+                val textHasSkipArrow = ocrItems.any { item ->
+                    val sameRow = kotlin.math.abs(item.bounds.centerY() - topRightPill.centerY()) <= (sh * 0.035f).toInt()
+                    val onOrRightOfPill = item.bounds.right >= topRightPill.left
+                    val compact = item.text.replace(" ", "")
+                    sameRow && onOrRightOfPill && (
+                        compact.contains("▶|") || compact.contains(">|") || compact.contains(">>") ||
+                            compact.contains("▶") || compact.contains("►") || compact.endsWith("|")
+                        )
+                }
+                val rightSkipMatch = templateMatcher.detectCornerFastForwardSkip(
+                    screenBitmap = screenBitmap,
+                    blacklistedCoord = { x, y -> isInvalidOrBlacklisted(x, y) },
+                    includeLeftZone = false
+                )?.takeIf { match ->
+                    kotlin.math.abs(match.bounds.centerY() - topRightPill.centerY()) <= (sh * 0.035f).toInt() &&
+                        match.bounds.centerX() >= topRightPill.left
+                }
+                if (textHasSkipArrow || rightSkipMatch != null) {
+                    val targetRect = rightSkipMatch?.bounds ?: run {
+                        val arrowLeft = max(
+                            topRightPill.left + (topRightPill.width() * 0.74f).toInt(),
+                            topRightPill.right - max(36, (topRightPill.height() * 1.15f).toInt())
+                        )
+                        val arrowRight = min(sw - 6, topRightPill.right + (topRightPill.height() * 0.60f).toInt())
+                        if (arrowRight > arrowLeft) {
+                            Rect(arrowLeft, topRightPill.top, arrowRight, topRightPill.bottom)
+                        } else {
+                            topRightPill
+                        }
+                    }
+                    if (!isInvalidOrBlacklisted(targetRect.centerX(), targetRect.centerY())) {
+                        topRightStoreGateClicks++
+                        googlePlayPillClickCount++
+                        lastGooglePlayPillClickTimeMs = nowMsForPill
+                        hasAdActuallyShown = true
+                        lastFallbackCornerTimeMs = nowMsForPill + 4000L
+                        lastClickedAdLabel = "右上角[Google Play ▶|]略過鈕"
+                        recordAndClick(service, targetRect, allowBlacklist = true, label = "右上角[Google Play ▶|]略過鈕")
+                        return AdStepResult.ClickedCloseOrSkip("右上角[Google Play ▶|]略過鈕", targetRect)
+                    }
+                }
+            }
         }
 
         // 4AA. 【已獲取獎勵膠囊藥丸 [Reward granted ✕] 秒速點擊】
@@ -1418,24 +1529,12 @@ class AdCloserHandler(
                 (it.bounds.bottom + (sh * 0.025f).toInt()).coerceIn((sh * 0.095f).toInt(), (sh * 0.115f).toInt())
             } ?: (sh * 0.105f).toInt()
 
-            // 先檢查預覽標題列右側明確的 OCR "X" 關閉字元（支援階段升級解鎖遭前期誤封座標），避免無效幾何掃描拖延至 Watchdog 逾時
-            var usedPreviewUpgradeX = false
-            val previewOcrNormal = ocrRecognizer.findCornerAsciiCloseButton(ocrItems, sw, sh) { cx, cy ->
-                cx < sw * 0.50f ||
-                    cy > previewHeaderMaxY ||
-                    isInvalidOrBlacklistedForExplicitOcrClose(cx, cy) ||
-                    isBlockedByCornerPillOrSurveyOcr(cx, cy, ocrItems, sw, sh)
+            // 先檢查預覽標題列右側明確的 OCR "X" 關閉字元（不受 Sponsored 上區封鎖與早期視覺 ▶| 連點黑名單誤封，僅防自身重複與真實跳轉座標），
+            // 讓 Preview of momo / Preview of ihg 等標題列右側明確 "X" 第一時間精準關閉，不拖延至 Watchdog 逾時
+            val previewOcrX = ocrRecognizer.findCornerAsciiCloseButton(ocrItems, sw, sh) { cx, cy ->
+                isPreviewHeaderOcrCloseExcluded(cx, cy, ocrItems, sw, sh, previewHeaderMaxY)
             }
-            val previewOcrX = previewOcrNormal ?: ocrRecognizer.findCornerAsciiCloseButton(ocrItems, sw, sh) { cx, cy ->
-                val outOfHeader = cx < sw * 0.50f || cy > previewHeaderMaxY
-                val blockedByPillOrSurvey = isBlockedByCornerPillOrSurveyOcr(cx, cy, ocrItems, sw, sh)
-                val canUpgrade = !outOfHeader && !blockedByPillOrSurvey && canBypassEarlyVisualSkipBlacklist(cx, cy, elapsedSec)
-                outOfHeader || blockedByPillOrSurvey || !canUpgrade
-            }?.also { usedPreviewUpgradeX = true }
             if (previewOcrX != null) {
-                if (usedPreviewUpgradeX) {
-                    phaseUpgradeExplicitOcrClickCount++
-                }
                 lastFallbackCornerTimeMs = System.currentTimeMillis() + 4000L
                 val previewXLabel = "OCR-角落[${previewOcrX.text.trim()}]"
                 recordAndClick(service, previewOcrX.bounds, allowBlacklist = true, label = previewXLabel)
@@ -2124,6 +2223,81 @@ class AdCloserHandler(
         return null
     }
 
+    internal fun findTopRightGooglePlaySkipPill(
+        ocrItems: List<OcrItem>,
+        sw: Int,
+        sh: Int
+    ): Rect? {
+        if (sw <= 0 || sh <= 0) return null
+        val topRightItems = ocrItems.filter { item ->
+            val cyRatio = item.bounds.centerY().toFloat() / sh
+            val cxRatio = item.bounds.centerX().toFloat() / sw
+            val rightRatio = item.bounds.right.toFloat() / sw
+            val wRatio = item.bounds.width().toFloat() / sw
+            val hRatio = item.bounds.height().toFloat() / sh
+            cyRatio in 0.025f..0.165f &&
+                cxRatio in 0.62f..0.98f &&
+                rightRatio >= 0.78f &&
+                wRatio <= 0.42f &&
+                hRatio <= 0.075f &&
+                !isGooglePlaySkipPillNoise(item.text)
+        }
+        if (topRightItems.isEmpty()) return null
+
+        val directPill = topRightItems.firstOrNull { item ->
+            val clean = item.text.replace(" ", "")
+            clean.contains("GooglePlay", ignoreCase = true) ||
+                (clean.contains("Google", ignoreCase = true) && clean.contains("Play", ignoreCase = true))
+        }
+        if (directPill != null) {
+            return directPill.bounds
+        }
+
+        val googleItem = topRightItems.firstOrNull { it.text.contains("Google", ignoreCase = true) }
+        val playItem = topRightItems.firstOrNull { it.text.contains("Play", ignoreCase = true) }
+        if (googleItem != null && playItem != null &&
+            kotlin.math.abs(googleItem.bounds.centerY() - playItem.bounds.centerY()) <= sh * 0.025f
+        ) {
+            return Rect(
+                min(googleItem.bounds.left, playItem.bounds.left),
+                min(googleItem.bounds.top, playItem.topOrSelf(playItem)),
+                max(googleItem.bounds.right, playItem.bounds.right),
+                max(googleItem.bounds.bottom, playItem.bounds.bottom)
+            )
+        }
+        return null
+    }
+
+    private fun OcrItem.topOrSelf(other: OcrItem): Int = other.bounds.top
+
+    internal fun isPreviewHeaderOcrCloseExcluded(
+        x: Int,
+        y: Int,
+        ocrItems: List<OcrItem>,
+        sw: Int,
+        sh: Int,
+        previewHeaderMaxY: Int
+    ): Boolean {
+        if (x < sw * 0.50f || y > previewHeaderMaxY) return true
+        if (FloatingOverlayService.isInsideOverlay(x, y)) return true
+        if (sh > 0 && sw > 0) {
+            if (currentHasThreeButtonNavBar && y >= currentEffectiveBottomY - (sh * 0.005f).toInt()) {
+                return true
+            }
+            if (x in (sw * 0.18f).toInt()..(sw * 0.82f).toInt() && y < (sh * 0.08f).toInt()) {
+                return true
+            }
+            if (y < (sh * 0.024f).toInt()) return true
+        }
+        if (isBlockedByCornerPillOrSurveyOcr(x, y, ocrItems, sw, sh)) return true
+        val target = Point(x, y)
+        if (countNearbyPoints(cornerOcrXClickHistory, target) >= 2) return true
+        val hitRealRedirect = redirectPointCounts.any { pt ->
+            hypot((pt.x - x).toDouble(), (pt.y - y).toDouble()) <= 28.0
+        }
+        return hitRealRedirect
+    }
+
     /**
      * 選擇避開中央 CTA（如 "JOIN LIVE"@49%,70% 或 "SPINNER"/"ShopBack" 卡片）的安全喚醒滑動路徑：
      * 優先於左側／右側無 OCR 文字遮擋的安全直帶輕微滑動，僅在兩側皆被遮擋時才回退中下方區域。
@@ -2423,7 +2597,15 @@ class AdCloserHandler(
         if (allowBlacklist) {
             clickedHistory.add(pt)
         }
-        val nearbyClicks = if (allowBlacklist) countNearbyPoints(clickedHistory, pt) else 0
+        val nearbyClicks = if (!allowBlacklist) {
+            0
+        } else if (effectiveLabel == "Meta預覽略過鈕(▶|)") {
+            clickedHistory.count { prev ->
+                hypot((prev.x - pt.x).toDouble(), (prev.y - pt.y).toDouble()) <= 32.0
+            }
+        } else {
+            countNearbyPoints(clickedHistory, pt)
+        }
         val isGeoX = isGeoXTarget(effectiveLabel)
         val isCornerOcrX = effectiveLabel?.startsWith("OCR-角落") == true
         val cornerNearbyClicks = if (isCornerOcrX) {

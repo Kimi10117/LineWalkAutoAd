@@ -1,13 +1,61 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
-- 版本名稱：v1.15.100
-- 版本代碼：versionCode 133, versionName "1.15.100"
+- 版本名稱：v1.15.101
+- 版本代碼：versionCode 134, versionName "1.15.101"
 - 發布類型：正式版本 (Release)
 
 ---
 
 ## 概述
+本版本針對 Flip 5（9 份實機日誌與 2 張截圖）及 S24FE（1 份日誌與 1 張截圖）於 `v1.15.100` 運行期間出現之六大問題進行深度根因修復，全面解決【遊戲】分頁空點卡死、抽抽樂載入逾時死循環、右上角韓文廣告 `[Google Play ▶|]` 略過失敗、Meta 網頁預覽右角 `X` 遭封鎖、Chrome 分頁／Instagram 通話誤觸以及已回主畫面看門狗誤踢：
+
+> 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
+
+---
+
+## 主要更新內容
+
+### 1. 修復【遊戲】分頁誤判領獎彈窗與合成備援死鎖冷卻
+- **`OcrRecognizer.findCenterRewardModalCloseButton()`**：
+  - 排除「簡單賺金幣」「賺金幣」「大量金幣」「中獎／中奬」，並將無數字裸詞限制為明確含數字或「糖果／到手」，防止遊戲頁紫底 Adjoe 橫幅「獲得金幣!!」繞過 `isGameTabScreen` 防護。
+  - 擴充 `isGameTabScreen` 涵蓋 `LINEPOINTSGAME`、`完成1次` 及「開始遊玩 + 挑戰」，於 `hasExplicitTicketOrCoinModalTitle` 與 `hasExplicitCloseWordInModalBand` 皆不成立時一票否決回傳 `null`，根除對 `(540, 1837)` 空點上千次卡死。
+- **`AutomationEngine.handleInGameScan()`**：
+  - 新增 `syntheticRewardModalSuppressUntilMs`（8 秒冷卻），當合成備援點擊 `"領獎彈窗[關閉]鈕"` 觸發連續 3 次無響應斷路器時立即抑制備援點擊，同時保留明確 `OCR[關閉]` 立即關閉權限。
+
+### 2. 修復抽抽樂／賓果／任務廣告載入逾時 203 次死循環
+- **`AutomationEngine.handleAdWatching()`**：
+  - 處理 `"廣告載入逾時已取消"` 時，為日常子視窗（每日賓果 `isBingoCompleted = true`、抽抽樂 `isLotteryCompleted = true`、任務 `isMissionCompleted = true`）設定完成旗標與重設關閉計數器，並使用 `allowTopSafeZone = true` 關閉視窗與等待 `350ms` 後推進至下一階段，杜絕單次逾時後於下個 Tick 反覆點擊 `5張抽一次` 之死循環。
+
+### 3. 新增韓系／Playable 廣告右上角 `[Google Play ▶|]` 略過偵測與 Meta 預覽 `X` 解鎖
+- **`AdCloserHandler` Step 4B-2 & `findTopRightGooglePlaySkipPill()`**：
+  - 新增右上角 `[Google Play ▶|]` 略過膠囊專責偵測器，於膠囊右側附帶 `▶|`／`>|`／`>>`／`▶`／`►` 文字或同列右側圖示時精準點擊右側 `▶|` 區域。
+- **`AdCloserHandler` Step 4D & `isPreviewHeaderOcrCloseExcluded()`**：
+  - `Preview of ...` 網頁預覽標題列右側明確 OCR `"X"` 不再受 `isCurrentAdTopSponsored` 上區封鎖或前期視覺 `▶|` 黑名單誤封（僅防自身重複 2 次與真實跳轉點），即時點擊關閉。
+  - 調整 `Meta預覽略過鈕(▶|)` 近鄰重複半徑為 `32px`，防止因 55px 外之 `右上角略過鈕(▶|)` 連點而於第 1 次即誤判 `repeat=4` 自鎖。
+
+### 4. Chrome 分頁／IG 通話零誤觸保護與看門狗主畫面防誤踢
+- **`AdCloserHandler` Step 1A-0 & Step 1A-0B**：
+  - 偵測到 `com.instagram.android` 通話畫面（「響鈴中」「結束通話」「關閉視訊」等）立即停止巡邏並返回 `"偵測到外部通話畫面"`，絕不點擊掛斷或視訊鈕；`NodeInspector` 同步封鎖 `camera_button`／`audio_button`／`mic_button` 等通話控制 ID 與 IG 下方 75% 區域，`OcrRecognizer.AD_CLOSE_EXCLUDE_KEYWORDS` 同步排除通話與分頁字樣。
+  - 偵測到 `com.android.chrome` 一般瀏覽器分頁（「最近關閉的分頁」「搜尋 Google 或輸...」「新增分頁」）時禁止誤點「最近關閉的分頁」，改以安全返回或拉回散步趣主畫面。
+- **`AutomationEngine.handleAdWatching()`**：
+  - 廣告達 `timerLimitSec` 時，若前景套件尚未即時刷新但畫面已清楚呈現 3 個以上頂部分頁（首頁／步數／時間／遊戲）或主畫面特徵，立即恢復 `IN_GAME_SCAN` 而不連按兩次 BACK 踢回桌面；確定執行 `AD_WATCHDOG_TIMEOUT` 後亦同步呼叫 `adCloserHandler.resetClickBlacklist()` 清除跨廣告黑名單殘留。
+
+---
+
+## 建置與測試驗證
+- **目標 Gradle 單元測試 (`:app:testDebugUnitTest --tests "com.linewalk.autoad.test.v115101.*" --tests "com.linewalk.autoad.test.v115100.*" --tests "com.linewalk.autoad.test.v1159*" --tests "com.linewalk.autoad.test.v1158*" --tests "com.linewalk.autoad.util.UpdateCheckerTest" --rerun-tasks --no-daemon`)**：23 個測試類別、104 項測試全數通過 (0 failures / 0 errors / 0 skipped)，含新增 `V1_15_101SimulationTest` 7 項測試（本目標測試範圍未包含舊版 m1/tier1/tier2 測試）。
+- **Python 壓力測試 (`stress_harness_m1.py` / `m2.py` / `m3.py`)**：全數以 exit code 0 通過。
+- **正式簽章建置 (`:app:assembleRelease`)**：建置成功，產出已簽章 `app-release.apk`。
+
+---
+
+## 歷史版本資訊 (v1.15.100)
+- 版本名稱：v1.15.100
+- 版本代碼：versionCode 133, versionName "1.15.100"
+- 發布類型：正式版本 (Release)
+
+### 概述
 本版本針對「開啟自動點擊／巡邏時強制直向螢幕、不得轉向」需求，於懸浮視窗服務與主畫面新增系統級雙層直向鎖定機制，防止橫向廣告或裝置感測器觸發螢幕旋轉；當停止點擊、進入鎖屏／AOD 待機或關閉懸浮窗時即自動解除鎖定，並完整保留橫向畫面防誤判縱深防禦。
 
 > 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。

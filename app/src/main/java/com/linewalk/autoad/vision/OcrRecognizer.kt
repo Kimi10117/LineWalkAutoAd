@@ -221,35 +221,23 @@ class OcrRecognizer {
         val hasExplicitTicketOrCoinModalTitle = items.any { item ->
             val cy = item.bounds.centerY().toFloat() / sh
             val t = item.text.replace(" ", "")
-            cy in 0.18f..0.45f && (
-                t.contains("張票券！") || t.contains("張票券!") ||
-                t.contains("獲得15張") || t.contains("獲得10張") ||
-                t.contains("枚金幣！") || t.contains("枚金幣!") ||
-                Regex("""獲得\d+\s*(?:張票券|枚?金幣|顆?糖果)""").containsMatchIn(t) ||
-                ((t.contains("金幣！") || t.contains("金幣!") || t.contains("票券！") || t.contains("票券!")) && !t.contains("大量金幣")) ||
-                t.contains("糖果到手") || t.contains("跳過廣告糖果") ||
-                t.contains("到手！") || t.contains("到手!") ||
-                t.contains("獲得糖果")
-            )
+            cy in 0.18f..0.45f &&
+                !t.contains("大量金幣") &&
+                !t.contains("簡單賺金幣") &&
+                !t.contains("賺金幣") &&
+                !t.contains("中獎") &&
+                !t.contains("中奬") &&
+                (
+                    t.contains("張票券！") || t.contains("張票券!") ||
+                    t.contains("獲得15張") || t.contains("獲得10張") ||
+                    t.contains("枚金幣！") || t.contains("枚金幣!") ||
+                    Regex("""獲得\d+\s*(?:張票券|枚?金幣|顆?糖果)""").containsMatchIn(t) ||
+                    t.contains("糖果到手") || t.contains("跳過廣告糖果") ||
+                    t.contains("到手！") || t.contains("到手!") ||
+                    t.contains("獲得糖果")
+                )
         }
 
-        // 00A. 嚴格一票否決：若畫面為【遊戲】分頁（街機遊戲畫面、遊戲挑戰清單）且無明確領獎標題，絕非中央領獎彈窗！
-        // 街機台深色背景容易被誤判為黑幕遮罩，導致對著下方遊戲卡片連續空點死鎖
-        // 注意：移除 POINTSGAME / 輕鬆賺 / 開始遊玩，因為首頁與步數分頁下方皆有該輪播橫幅！
-        val isGameTabScreen = !hasExplicitTicketOrCoinModalTitle && items.any { item ->
-            val t = item.text.replace(" ", "")
-            t.contains("秘寶挖挖哇") ||
-            t.contains("數獨達人") ||
-            t.contains("接龍高手") ||
-            t.contains("簡單賺金幣")
-        }
-        if (isGameTabScreen) {
-            return null
-        }
-
-        // 00B. 嚴格一票否決：若處於抽抽樂中獎結果畫面或抽抽樂主面板（紅橘箱子、查看獎項等），
-        // 絕不觸發中央領獎彈窗關閉，防止誤點下方黃色「完成任務 即可獲得 大量金幣!!」廣告橫幅！
-        // 若新版領獎彈窗內嵌相同黃色「完成任務 即可獲得 大量金幣!!」橫幅但同時具備底部明確 OCR [關閉] 鈕，則放行點擊該 [關閉] 鈕！
         val hasExplicitCloseWordInModalBand = items.any { item ->
             val cx = item.bounds.centerX()
             val cy = item.bounds.centerY()
@@ -259,6 +247,29 @@ class OcrRecognizer {
                 normY in 0.60f..0.78f && normX in 0.20f..0.80f &&
                 item.text.trim().replace(" ", "").let { it == "關閉" || it == "关闭" }
         }
+
+        // 00A. 嚴格一票否決：若畫面為【遊戲】分頁（街機遊戲畫面、遊戲挑戰清單）且無明確領獎標題及關閉鈕，絕非中央領獎彈窗！
+        // 街機台深色背景容易被誤判為黑幕遮罩，導致對著下方遊戲卡片連續空點死鎖
+        val hasGameChallengeWord = items.any { item ->
+            item.text.replace(" ", "").contains("挑戰")
+        }
+        val isGameTabScreen = !hasExplicitTicketOrCoinModalTitle && !hasExplicitCloseWordInModalBand && items.any { item ->
+            val t = item.text.replace(" ", "")
+            t.contains("秘寶挖挖哇") ||
+            t.contains("數獨達人") ||
+            t.contains("接龍高手") ||
+            t.contains("簡單賺金幣") ||
+            t.contains("LINEPOINTSGAME", ignoreCase = true) ||
+            t.contains("完成1次") ||
+            (hasGameChallengeWord && t.contains("開始遊玩"))
+        }
+        if (isGameTabScreen) {
+            return null
+        }
+
+        // 00B. 嚴格一票否決：若處於抽抽樂中獎結果畫面或抽抽樂主面板（紅橘箱子、查看獎項等），
+        // 絕不觸發中央領獎彈窗關閉，防止誤點下方黃色「完成任務 即可獲得 大量金幣!!」廣告橫幅！
+        // 若新版領獎彈窗內嵌相同黃色「完成任務 即可獲得 大量金幣!!」橫幅但同時具備底部明確 OCR [關閉] 鈕，則放行點擊該 [關閉] 鈕！
         val hasGenuineLotteryMarker = items.any { item ->
             val cy = item.bounds.centerY().toFloat() / sh
             val t = item.text.replace(" ", "")
@@ -332,6 +343,7 @@ class OcrRecognizer {
                 !t.contains("完成任務") &&
                 !t.contains("即可獲得") &&
                 !t.contains("大量") &&
+                !t.contains("賺金幣") &&
                 (
                     t.contains("張票券") ||
                     t.contains("枚金幣") ||
@@ -341,7 +353,10 @@ class OcrRecognizer {
                     t.contains("到手！") ||
                     t.contains("到手!") ||
                     t.contains("獲得糖果") ||
-                    ((t.contains("票券") || t.contains("金幣") || t.contains("糖果")) && (t.contains("獲得") || t.contains("到手")) && (t.contains("！") || t.contains("!")))
+                    ((t.contains("票券") || t.contains("金幣") || t.contains("糖果")) &&
+                        (t.contains("獲得") || t.contains("到手")) &&
+                        (t.contains("！") || t.contains("!")) &&
+                        (t.any { it.isDigit() } || t.contains("糖果") || t.contains("到手")))
                 )
         }
         val isDimmedModal = isDimmedCenterModalOpen(screenBitmap)
@@ -1793,6 +1808,15 @@ class OcrRecognizer {
             "酷澎",
             "Coupang",
             "Hide",
+            "最近關閉",
+            "最近開閉",
+            "分頁",
+            "分真",
+            "關閉視訊",
+            "關閉麥克風",
+            "結束通話",
+            "關閉聲音",
+            "關閉通知",
             "Report",
             "irrelevant",
             "offensive",

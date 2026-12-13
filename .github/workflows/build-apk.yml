@@ -102,38 +102,40 @@ jobs:
       - name: Update Tag and Publish APK to GitHub Releases
         run: |
           git tag -f latest-apk
-          git tag -f v1.15.100
+          git tag -f v1.15.101
           git push -f origin latest-apk || true
-          git push -f origin v1.15.100 || true
+          git push -f origin v1.15.101 || true
 
       - name: Publish APK to GitHub Releases (latest-apk)
         uses: softprops/action-gh-release@v2
         with:
             tag_name: latest-apk
-            name: "散步趣助手 v1.15.100 (新增開啟點擊期間系統級強制直向螢幕鎖定與獨立穿透直向圖層防止橫向轉向 - Run #${{ github.run_number }})"
+            name: "散步趣助手 v1.15.101 (修復遊戲頁誤判空點卡死、抽抽樂載入逾時循環、右上角Google Play▶|略過、Meta預覽X解鎖與Chrome/IG通話防護 - Run #${{ github.run_number }})"
             body: |
-              **散步趣助手 v1.15.100 (Run #${{ github.run_number }}) - 新增開啟點擊期間系統級強制直向螢幕鎖定與獨立穿透直向圖層防止橫向轉向 (相容歷代版本 v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
-              1. **【`FloatingOverlayService` 系統級強制直向螢幕鎖定】**：
-                 - 當 `status.isRunning && !isLockscreenStandbyStatus(status)` 時，同步為主懸浮窗與獨立 1x1 透明穿透圖層 (`orientationLockView`, `TYPE_APPLICATION_OVERLAY` + `FLAG_NOT_FOCUSABLE` + `FLAG_NOT_TOUCHABLE`) 鎖定 `ActivityInfo.SCREEN_ORIENTATION_PORTRAIT`，確保點擊穿透暫時隱藏主懸浮窗期間仍持續防止轉向；停止或進入鎖屏／AOD 待機時立即解除。
-              2. **【`MainActivity` 動態直向同步與縱深防禦】**：
-                 - `MainActivity` 於 `onResume()` 及狀態監聽即時呼叫 `syncActivityPortraitLock(status)` 同步 `requestedOrientation`，同時保留 `AutomationEngine` 與 `OcrRecognizer` 之 `sw > sh` 橫向防誤判縱深防禦。
-              3. **【測試與建置驗證】**：
-                 - 新增 `V1_15_100SimulationTest`（4 項測試），目標 Gradle 單元測試 22 類別 97 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 133 / versionName 1.15.100，完整保留歷代 APK 與發布紀錄）。
+              **散步趣助手 v1.15.101 (Run #${{ github.run_number }}) - 修復遊戲頁誤判空點卡死、抽抽樂載入逾時循環、右上角Google Play▶|略過、Meta預覽X解鎖與Chrome/IG通話防護 (相容歷代版本 v1.15.100, v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
+              1. **【遊戲頁誤判領獎彈窗修復與抽抽樂逾時防循環】**：
+                 - `OcrRecognizer.findCenterRewardModalCloseButton()` 收緊標題規則並擴大 `isGameTabScreen`（含 `LINEPOINTSGAME`、`完成1次`、`開始遊玩+挑戰`），阻止 Adjoe「獲得金幣!!」繞過防護造成對空位無限觸發斷路器；同步為合成備援關閉新增 8 秒斷路冷卻。
+                 - 抽抽樂／賓果／任務廣告載入 18 秒逾時取消時，立即設定 `isLotteryCompleted` / `isBingoCompleted` / `isMissionCompleted = true` 並帶 `allowTopSafeZone = true` 關閉視窗，徹底根除 203 次重試死循環。
+              2. **【右上角 `[Google Play ▶|]` 略過與 Meta 預覽 `X` 解鎖】**：
+                 - `AdCloserHandler` Step 4B-2 新增 `findTopRightGooglePlaySkipPill()` 精準點擊韓系／Playable 廣告右上角膠囊右側 `▶|`；Step 4D `Preview of ...` 右側明確 OCR `"X"` 不再遭 TopSponsored 與視覺黑名單封死，且 `Meta預覽略過鈕(▶|)` 採 32px 半徑防異位誤拉黑。
+              3. **【Chrome 分頁／IG 通話防護、看門狗防誤踢與測試驗證】**：
+                 - 新增 `com.android.chrome` 一般分頁安全逃脫與 `com.instagram.android` 通話畫面自動停機保護；看門狗於主畫面 3+ 分頁可見時略過強制返回並於逾時後重置黑名單。新增 `V1_15_101SimulationTest`（7 項測試），目標單元測試 23 類別 104 項、M1/M2/M3 與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 134 / versionName 1.15.101，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false
 
-      - name: Publish Versioned APK to GitHub Releases (v1.15.100)
+      - name: Publish Versioned APK to GitHub Releases (v1.15.101)
         uses: softprops/action-gh-release@v2
         with:
-            tag_name: v1.15.100
-            name: "散步趣助手 v1.15.100 (新增開啟點擊期間系統級強制直向螢幕鎖定與獨立穿透直向圖層防止橫向轉向)"
+            tag_name: v1.15.101
+            name: "散步趣助手 v1.15.101 (修復遊戲頁誤判空點卡死、抽抽樂載入逾時循環、右上角Google Play▶|略過、Meta預覽X解鎖與Chrome/IG通話防護)"
             body: |
-              **散步趣助手 v1.15.100 (Run #${{ github.run_number }}) - 新增開啟點擊期間系統級強制直向螢幕鎖定與獨立穿透直向圖層防止橫向轉向**
-              1. **【`FloatingOverlayService` 系統級強制直向螢幕鎖定】**：
-                 - 當 `status.isRunning && !isLockscreenStandbyStatus(status)` 時，同步為主懸浮窗與獨立 1x1 透明穿透圖層 (`orientationLockView`, `TYPE_APPLICATION_OVERLAY` + `FLAG_NOT_FOCUSABLE` + `FLAG_NOT_TOUCHABLE`) 鎖定 `ActivityInfo.SCREEN_ORIENTATION_PORTRAIT`，確保點擊穿透暫時隱藏主懸浮窗期間仍持續防止轉向；停止或進入鎖屏／AOD 待機時立即解除。
-              2. **【`MainActivity` 動態直向同步與縱深防禦】**：
-                 - `MainActivity` 於 `onResume()` 及狀態監聽即時呼叫 `syncActivityPortraitLock(status)` 同步 `requestedOrientation`，同時保留 `AutomationEngine` 與 `OcrRecognizer` 之 `sw > sh` 橫向防誤判縱深防禦。
-              3. **【測試與建置驗證】**：
-                 - 新增 `V1_15_100SimulationTest`（4 項測試），目標 Gradle 單元測試 22 類別 97 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 133 / versionName 1.15.100，完整保留歷代 APK 與發布紀錄）。
+              **散步趣助手 v1.15.101 (Run #${{ github.run_number }}) - 修復遊戲頁誤判空點卡死、抽抽樂載入逾時循環、右上角Google Play▶|略過、Meta預覽X解鎖與Chrome/IG通話防護**
+              1. **【遊戲頁誤判領獎彈窗修復與抽抽樂逾時防循環】**：
+                 - `OcrRecognizer.findCenterRewardModalCloseButton()` 收緊標題規則並擴大 `isGameTabScreen`（含 `LINEPOINTSGAME`、`完成1次`、`開始遊玩+挑戰`），阻止 Adjoe「獲得金幣!!」繞過防護造成對空位無限觸發斷路器；同步為合成備援關閉新增 8 秒斷路冷卻。
+                 - 抽抽樂／賓果／任務廣告載入 18 秒逾時取消時，立即設定 `isLotteryCompleted` / `isBingoCompleted` / `isMissionCompleted = true` 並帶 `allowTopSafeZone = true` 關閉視窗，徹底根除 203 次重試死循環。
+              2. **【右上角 `[Google Play ▶|]` 略過與 Meta 預覽 `X` 解鎖】**：
+                 - `AdCloserHandler` Step 4B-2 新增 `findTopRightGooglePlaySkipPill()` 精準點擊韓系／Playable 廣告右上角膠囊右側 `▶|`；Step 4D `Preview of ...` 右側明確 OCR `"X"` 不再遭 TopSponsored 與視覺黑名單封死，且 `Meta預覽略過鈕(▶|)` 採 32px 半徑防異位誤拉黑。
+              3. **【Chrome 分頁／IG 通話防護、看門狗防誤踢與測試驗證】**：
+                 - 新增 `com.android.chrome` 一般分頁安全逃脫與 `com.instagram.android` 通話畫面自動停機保護；看門狗於主畫面 3+ 分頁可見時略過強制返回並於逾時後重置黑名單。新增 `V1_15_101SimulationTest`（7 項測試），目標單元測試 23 類別 104 項、M1/M2/M3 與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 134 / versionName 1.15.101，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false

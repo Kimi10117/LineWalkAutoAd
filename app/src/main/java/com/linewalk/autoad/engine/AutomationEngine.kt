@@ -250,6 +250,7 @@ class AutomationEngine private constructor(private val context: Context) {
     internal var closeNodeConsecutiveClicks = 0
     internal var lastCloseNodeLabel: String? = null
     private var inGameLinePromoRetryCount = 0
+    internal var syntheticRewardModalSuppressUntilMs: Long = 0L
 
     private val _uiStatus = MutableStateFlow(EngineUiStatus())
     val uiStatus: StateFlow<EngineUiStatus> = _uiStatus.asStateFlow()
@@ -410,6 +411,7 @@ class AutomationEngine private constructor(private val context: Context) {
         missionOpenCycleCount = 0
         isReceiveGiftCompleted = false
         isFriendGiftCompleted = false
+        syntheticRewardModalSuppressUntilMs = 0L
         checkedMissionTabs.clear()
         friendGiftEmptyTicks = 0
         friendGiftReturnHomeTicks = 0
@@ -480,6 +482,7 @@ class AutomationEngine private constructor(private val context: Context) {
         consecutiveNetworkErrorCount = 0
         consecutiveWatchdogTimeouts = 0
         inGameLinePromoRetryCount = 0
+        syntheticRewardModalSuppressUntilMs = 0L
         lastLockscreenStandbyLogMs = 0L
         lastLockscreenStandbyTimeMs = 0L
         selfFgEnteredAtMs = 0L
@@ -1350,15 +1353,28 @@ class AutomationEngine private constructor(private val context: Context) {
             (cy in 0.85f..0.98f && (t == "取消" || t.contains("取消"))) ||
             (cy in 0.70f..0.92f && (t.contains("跳過廣告") || t.contains("紅利")))
         }
-        val modalCloseBtn = if (!isBottomRewardSheetVisible) {
+        val rawModalCloseBtn = if (!isBottomRewardSheetVisible) {
             ocrRecognizer.findCenterRewardModalCloseButton(screenBitmap, ocrItems)
         } else {
             null
+        }
+        val modalCloseBtn = if (
+            rawModalCloseBtn != null &&
+            rawModalCloseBtn.first == "領獎彈窗[關閉]鈕" &&
+            System.currentTimeMillis() < syntheticRewardModalSuppressUntilMs
+        ) {
+            null
+        } else {
+            rawModalCloseBtn
         }
         if (modalCloseBtn != null) {
             emptyTicksOnCurrentTab = 0
             bingoColumnRetryCount.clear()
             if (checkClickCircuitBreaker(service, modalCloseBtn.first, modalCloseBtn.second)) {
+                if (modalCloseBtn.first == "領獎彈窗[關閉]鈕") {
+                    syntheticRewardModalSuppressUntilMs = System.currentTimeMillis() + 8_000L
+                    appendLog("[斷路器] 已暫時抑制合成領獎彈窗備援關閉 8 秒，避免在非彈窗畫面空點死鎖")
+                }
                 delay(600)
                 return
             }
@@ -3979,9 +3995,24 @@ class AutomationEngine private constructor(private val context: Context) {
         // 依 adCloserHandler.getEffectiveWatchdogLimitSec(config.maxAdWaitSeconds) 動態取得計時上限，
         // 超過上限先寫入 [狀態Snap] 與 OCR 摘要，再突破容器防護發送系統返回鍵；若前景仍非散步趣則強制喚醒目標套件！
         val alreadyBackInGame = adCloserHandler.isGameScreenVisible(service, screenBitmap, ocrItems)
+        val visibleMainTabCount = ocrItems.count { item ->
+            val cy = item.bounds.centerY().toFloat() / sh
+            val t = item.text.replace(" ", "")
+            cy in 0.08f..0.18f && t.length <= 3 &&
+                (t == "首頁" || t == "首真" || t == "首夏" || t == "步數" || t == "步敷" || t == "時間" || t == "時問" || t == "遊戲" || t == "移動")
+        }
+        val hasVisibleMainTabsOnScreen = visibleMainTabCount >= 3 ||
+            ocrRecognizer.isLineWalkMainScreenVisible(screenBitmap, ocrItems, templateMatcher)
         val timerLimitSec = adCloserHandler.getEffectiveWatchdogLimitSec(config.maxAdWaitSeconds)
         val adElapsed = adCloserHandler.getElapsedSeconds()
-        if (!alreadyBackInGame && adElapsed >= timerLimitSec) {
+        if (!alreadyBackInGame && hasVisibleMainTabsOnScreen && adElapsed >= timerLimitSec) {
+            appendLog("[成功] 廣告逾時瞬間已偵測到回到散步趣主畫面（前景套件尚在切換），略過強制返回並恢復巡邏！")
+            adCloserHandler.clearAdSessionTimer()
+            adCloserHandler.resetClickBlacklist()
+            transitionTo(EngineState.IN_GAME_SCAN, "已回到散步趣主畫面，恢復巡邏...", "[巡邏] 恢復巡邏中...")
+            return
+        }
+        if (!alreadyBackInGame && !hasVisibleMainTabsOnScreen && adElapsed >= timerLimitSec) {
             timeoutForceEscapeCount++
             appendLog("[警報] 廣告播放達 ${adElapsed}s 超過計時器上限 (${timerLimitSec}s)，準備強制關閉廣告拉回散步趣！")
             appendLog(buildPhoneStateSnapshot("AD_WATCHDOG_TIMEOUT(${adElapsed}s/${timerLimitSec}s)", service, screenBitmap, ocrItems))
@@ -4006,6 +4037,7 @@ class AutomationEngine private constructor(private val context: Context) {
                 nonGameTriggerDesc = "兩次系統返回後前景仍非遊戲套件"
             )
             adCloserHandler.clearAdSessionTimer()
+            adCloserHandler.resetClickBlacklist()
             transitionTo(EngineState.IN_GAME_SCAN, "廣告逾時強制拉回散步趣主畫面，繼續巡邏...", "[巡邏] 重新巡邏中...")
             return
         }
@@ -4066,29 +4098,37 @@ class AutomationEngine private constructor(private val context: Context) {
                 adCloserHandler.clearAdSessionTimer()
                 if (res.label == "廣告載入逾時已取消") {
                     appendLog("[逾時] 廣告伺服器載入逾時 (超過 18 秒)，已自動取消並返回遊戲！")
-                    // 若當前在日常子視窗，關閉該視窗並推進至下一項目，避免無廣告庫存時持續重試
+                    // 若當前在日常子視窗，設定完成旗標並關閉該視窗後推進至下一項目，避免無廣告庫存時持續重試
                     if (bingoTask.isBingoDialogOpen(ocrItems, sh)) {
+                        isBingoCompleted = true
+                        bingoDialogCloseAttempts = 0
                         val closeBtn = bingoTask.getCloseButtonBounds(sw, sh)
                         FloatingOverlayService.clickWithOverlayPassthrough(closeBtn) {
-                            service.clickRect(closeBtn)
+                            service.clickRect(closeBtn, allowTopSafeZone = true)
                         }
+                        delay(350)
                         currentPhase = getNextPhase(PatrolPhase.BINGO)
-                        appendLog("[逾時] 每日賓果廣告載入逾時，關閉視窗並切換至下一項")
+                        appendLog("[逾時] 每日賓果廣告載入逾時，標記完成並關閉視窗切換至下一項")
                     } else if (lotteryTask.isLotteryDialogOpen(ocrItems, sh)) {
-                        // lotteryTask.getCloseButtonBounds(sw, sh)
-            val closeBtn = lotteryTask.getCloseButtonBounds(sw, sh, ocrItems, screenBitmap)
+                        isLotteryCompleted = true
+                        lotteryDialogCloseAttempts = 0
+                        val closeBtn = lotteryTask.getCloseButtonBounds(sw, sh, ocrItems, screenBitmap)
                         FloatingOverlayService.clickWithOverlayPassthrough(closeBtn) {
-                            service.clickRect(closeBtn)
+                            service.clickRect(closeBtn, allowTopSafeZone = true)
                         }
+                        delay(350)
                         currentPhase = getNextPhase(PatrolPhase.LOTTERY)
-                        appendLog("[逾時] 抽抽樂廣告載入逾時，關閉視窗並切換至下一項")
+                        appendLog("[逾時] 抽抽樂廣告載入逾時，標記完成並關閉視窗切換至下一項")
                     } else if (missionTask.isMissionDialogOpen(ocrItems, sh, screenBitmap)) {
+                        isMissionCompleted = true
+                        missionDialogCloseAttempts = 0
                         val closeBtn = missionTask.getCloseButtonBounds(sw, sh, ocrItems, screenBitmap)
                         FloatingOverlayService.clickWithOverlayPassthrough(closeBtn) {
-                            service.clickRect(closeBtn)
+                            service.clickRect(closeBtn, allowTopSafeZone = true)
                         }
+                        delay(350)
                         currentPhase = getNextPhase(PatrolPhase.MISSION)
-                        appendLog("[逾時] 任務廣告載入逾時，關閉視窗並切換至下一項")
+                        appendLog("[逾時] 任務廣告載入逾時，標記完成並關閉視窗切換至下一項")
                     } else {
                         confirmedEmptyTabs.add(currentTab)
                         appendLog("[逾時]【${currentTab.tabName}】廣告載入逾時，標記本頁並切換至下一分頁")
@@ -4106,6 +4146,11 @@ class AutomationEngine private constructor(private val context: Context) {
                 if (res.label == "偵測到LINE散步趣已登出") {
                     appendLog("[登入防護] 廣告結束／切換後偵測到《LINE 散步趣》已登出或需重新登入，立即停止巡邏！")
                     stop("偵測到《LINE 散步趣》已登出／需重新登入，自動停止巡邏")
+                    return
+                }
+                if (res.label == "偵測到外部通話畫面") {
+                    appendLog("[通話防護] 偵測到外部語音／視訊通話畫面，自動停止巡邏以避免誤觸通話按鈕！")
+                    stop("偵測到外部通話畫面，自動停止巡邏")
                     return
                 }
                 if (res.label == "廣告未成功啟動") {
