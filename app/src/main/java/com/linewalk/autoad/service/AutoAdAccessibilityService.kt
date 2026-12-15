@@ -56,9 +56,122 @@ class AutoAdAccessibilityService : AccessibilityService() {
     var gestureBlockCount: Int = 0
         private set
 
+    @Volatile
+    private var lastObservedVolumeSignature: String? = null
+
+    @Volatile
+    internal var lastVolumeAdjustedAtMs: Long = 0L
+
     fun resetGestureBlockTelemetry() {
         gestureBlockCount = 0
         lastGestureBlockReason = ""
+    }
+
+    internal fun resetVolumeTrackingForTest() {
+        lastObservedVolumeSignature = null
+        lastVolumeAdjustedAtMs = 0L
+    }
+
+    internal fun readCurrentVolumeSignature(): String? {
+        return try {
+            val am = getSystemService(android.media.AudioManager::class.java) ?: return null
+            val music = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+            val ring = am.getStreamVolume(android.media.AudioManager.STREAM_RING)
+            val notif = am.getStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION)
+            val alarm = am.getStreamVolume(android.media.AudioManager.STREAM_ALARM)
+            "$music:$ring:$notif:$alarm"
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    internal fun isVolumeRecentlyAdjusted(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val sig = readCurrentVolumeSignature()
+        if (sig != null) {
+            val prev = lastObservedVolumeSignature
+            if (prev == null) {
+                lastObservedVolumeSignature = sig
+            } else if (sig != prev) {
+                lastObservedVolumeSignature = sig
+                lastVolumeAdjustedAtMs = nowMs
+            }
+        }
+        return lastVolumeAdjustedAtMs > 0L && (nowMs - lastVolumeAdjustedAtMs) in 0L..VOLUME_ADJUST_GRACE_MS
+    }
+
+    private fun hasVolumeControlNode(root: AccessibilityNodeInfo?): Boolean {
+        if (root == null) return false
+        val queue = java.util.ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 24) {
+            val node = queue.removeFirst()
+            visited++
+            try {
+                if (node.isVisibleToUser) {
+                    val viewId = node.viewIdResourceName?.lowercase().orEmpty()
+                    val text = node.text?.toString()?.lowercase().orEmpty()
+                    val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
+                    if (viewId.contains("volume") || viewId.contains("sound_mode") ||
+                        text.contains("音量") || text.contains("volume") ||
+                        desc.contains("音量") || desc.contains("volume") ||
+                        desc.contains("媒體音量") || desc.contains("鈴聲音量") || desc.contains("通知音量")
+                    ) {
+                        return true
+                    }
+                }
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { queue.add(it) }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return false
+    }
+
+    internal fun isVolumeControlWindow(
+        win: AccessibilityWindowInfo,
+        winPkg: String?,
+        bounds: Rect,
+        maxW: Int,
+        maxH: Int,
+        statusBarSafeHeight: Int
+    ): Boolean {
+        if (bounds.isEmpty || maxW <= 0 || maxH <= 0) return false
+        if (winPkg?.lowercase()?.contains("soundassistant") == true) {
+            return true
+        }
+        if (winPkg != "com.android.systemui" && !(winPkg == null && win.type == AccessibilityWindowInfo.TYPE_SYSTEM)) {
+            return false
+        }
+        val title = try {
+            win.title?.toString()?.lowercase().orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+        if (title.contains("音量") || title.contains("volume")) {
+            return true
+        }
+        val winRoot = try {
+            win.root
+        } catch (_: Throwable) {
+            null
+        }
+        if (hasVolumeControlNode(winRoot)) {
+            return true
+        }
+        val isThinTopStatusBar = bounds.top <= 16 && bounds.height() <= statusBarSafeHeight + 36
+        val isThinBottomNavBar = bounds.bottom >= maxH - 16 &&
+            bounds.height() <= maxOf(statusBarSafeHeight + 48, (maxH * 0.095f).toInt())
+        val isTopHeadsUpBanner = bounds.top <= statusBarSafeHeight && bounds.bottom <= maxH * 0.22f
+        val isFullExpandedShade = bounds.top <= 16 && bounds.height() > maxH * 0.35f && bounds.width() > maxW * 0.65f
+        if (isThinTopStatusBar || isThinBottomNavBar || isTopHeadsUpBanner || isFullExpandedShade) {
+            return false
+        }
+        return bounds.width() >= maxW * 0.055f &&
+            bounds.height() >= maxH * 0.07f &&
+            bounds.width() <= maxW * 0.96f &&
+            bounds.height() <= maxH * 0.65f
     }
 
     private fun recordGestureBlock(reason: String) {
@@ -280,12 +393,17 @@ class AutoAdAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * 檢查目前是否存在展開中的系統通知列（Shade），若存在則應暫停所有自動操作等待使用者收合。
+     * 檢查目前是否存在調整音量視窗（音量條／SoundAssistant）或展開中的系統通知列（Shade），
+     * 若存在則應暫停所有自動操作以免誤觸音量條或系統通知介面。
      */
     fun hasActiveNotificationShadeOrTopBanner(): String? {
+        if (isVolumeRecentlyAdjusted()) {
+            return "VOLUME_ADJUSTING_GRACE"
+        }
         val maxW = if (lastCapturedWidth > 0) lastCapturedWidth else resources.displayMetrics.widthPixels
         val maxH = if (lastCapturedHeight > 0) lastCapturedHeight else resources.displayMetrics.heightPixels
         if (maxW <= 0 || maxH <= 0) return null
+        val statusBarSafeHeight = com.linewalk.autoad.vision.ScreenViewportCalibrator.getStatusBarSafeHeight(maxW, maxH)
         val allWindows = try {
             windows.orEmpty()
         } catch (_: Throwable) {
@@ -298,15 +416,21 @@ class AutoAdAccessibilityService : AccessibilityService() {
             } catch (_: Throwable) {
                 null
             }
-            if (winPkg == "com.android.systemui") {
-                try {
-                    win.getBoundsInScreen(bounds)
-                } catch (_: Throwable) {
-                    continue
-                }
-                if (!bounds.isEmpty && bounds.height() > maxH * 0.25f && bounds.width() > maxW * 0.50f) {
-                    return "SYSTEMUI_SHADE_OPEN"
-                }
+            try {
+                win.getBoundsInScreen(bounds)
+            } catch (_: Throwable) {
+                continue
+            }
+            if (isVolumeControlWindow(win, winPkg, bounds, maxW, maxH, statusBarSafeHeight)) {
+                return "VOLUME_BAR_OPEN"
+            }
+            if (winPkg == "com.android.systemui" &&
+                !bounds.isEmpty &&
+                bounds.top <= statusBarSafeHeight &&
+                bounds.height() > maxH * 0.35f &&
+                bounds.width() > maxW * 0.65f
+            ) {
+                return "SYSTEMUI_SHADE_OPEN"
             }
         }
         return null
@@ -314,7 +438,7 @@ class AutoAdAccessibilityService : AccessibilityService() {
 
     /**
      * 檢查指定螢幕座標 (targetX, targetY) 是否被任何非遊戲／非授權廣告容器視窗遮擋
-     * （例如系統下拉通知列、Heads-Up 通知橫幅、DynamicSpot 動態島展開卡片或外部懸浮窗）。
+     * （例如系統音量條、系統下拉通知列、Heads-Up 通知橫幅、DynamicSpot 動態島展開卡片或外部懸浮窗）。
      */
     internal fun findOccludingWindowAt(targetX: Float, targetY: Float, maxW: Int, maxH: Int): String? {
         if (maxW <= 0 || maxH <= 0) return null
@@ -362,7 +486,15 @@ class AutoAdAccessibilityService : AccessibilityService() {
             }
             if (bounds.isEmpty) continue
 
-            if (winPkg == "com.android.systemui" && bounds.height() > maxH * 0.25f && bounds.width() > maxW * 0.50f) {
+            if (isVolumeControlWindow(win, winPkg, bounds, maxW, maxH, statusBarSafeHeight)) {
+                return "VOLUME_BAR_OPEN(${winPkg ?: "systemui"},bounds=$bounds)"
+            }
+
+            if (winPkg == "com.android.systemui" &&
+                bounds.top <= statusBarSafeHeight &&
+                bounds.height() > maxH * 0.35f &&
+                bounds.width() > maxW * 0.65f
+            ) {
                 return "SYSTEMUI_SHADE_OPEN"
             }
 
@@ -380,13 +512,17 @@ class AutoAdAccessibilityService : AccessibilityService() {
                     return "WINDOW_OCCLUDED(${winPkg ?: "type=${win.type}"},bounds=$bounds)"
                 }
 
+                // 僅在 DynamicSpot 真正向下展開（非前鏡頭待機小膠囊）或 SystemUI 彈出 Heads-Up 通知橫幅時，
+                // 才對實際橫幅下緣 + 32px 以內啟用全寬保護，絕不可誤封主畫面頂部分頁列！
                 val isDynamicSpotWin = winPkg == "com.jamworks.dynamicspot" ||
                     (winPkg?.lowercase()?.contains("dynamicspot") == true)
+                val isExpandedDynamicSpot = isDynamicSpotWin &&
+                    bounds.bottom > maxOf(statusBarSafeHeight + 48, (maxH * 0.065f).toInt())
                 val isTopHeadsUpSystemUi = winPkg == "com.android.systemui" &&
-                    bounds.top < maxH * 0.20f &&
-                    bounds.height() > statusBarSafeHeight
-                if ((isDynamicSpotWin || isTopHeadsUpSystemUi) &&
-                    targetY < maxOf(bounds.bottom + 32, (maxH * 0.16f).toInt())
+                    bounds.top < maxH * 0.12f &&
+                    bounds.height() > statusBarSafeHeight + 36
+                if ((isExpandedDynamicSpot || isTopHeadsUpSystemUi) &&
+                    targetY < bounds.bottom + 32
                 ) {
                     return "TOP_BANNER_OR_DYNAMIC_ISLAND($winPkg,bottom=${bounds.bottom})"
                 }
@@ -431,6 +567,12 @@ class AutoAdAccessibilityService : AccessibilityService() {
             // 閘門 2：裝置鎖屏／非互動狀態
             if (isDeviceLockedOrNonInteractive()) {
                 recordGestureBlock("DEVICE_LOCKED")
+                if (cont.isActive) cont.resume(false)
+                return@suspendCancellableCoroutine
+            }
+            // 閘門 2B：正在調整音量冷卻期（嚴禁誤觸音量條）
+            if (isVolumeRecentlyAdjusted()) {
+                recordGestureBlock("VOLUME_ADJUSTING_GRACE")
                 if (cont.isActive) cont.resume(false)
                 return@suspendCancellableCoroutine
             }
@@ -522,6 +664,11 @@ class AutoAdAccessibilityService : AccessibilityService() {
         }
         if (isDeviceLockedOrNonInteractive()) {
             recordGestureBlock("DEVICE_LOCKED")
+            if (cont.isActive) cont.resume(false)
+            return@suspendCancellableCoroutine
+        }
+        if (isVolumeRecentlyAdjusted()) {
+            recordGestureBlock("VOLUME_ADJUSTING_GRACE")
             if (cont.isActive) cont.resume(false)
             return@suspendCancellableCoroutine
         }
@@ -911,6 +1058,7 @@ class AutoAdAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "AutoAdAccService"
+        internal const val VOLUME_ADJUST_GRACE_MS = 3000L
 
         private val _instance = MutableStateFlow<AutoAdAccessibilityService?>(null)
         val instance: StateFlow<AutoAdAccessibilityService?> = _instance.asStateFlow()

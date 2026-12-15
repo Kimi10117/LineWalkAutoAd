@@ -1,13 +1,47 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
-- 版本名稱：v1.15.103
-- 版本代碼：versionCode 136, versionName "1.15.103"
+- 版本名稱：v1.15.104
+- 版本代碼：versionCode 137, versionName "1.15.104"
 - 發布類型：正式版本 (Release)
 
 ---
 
 ## 概述
+本版本依據 Flip 5（`SM-F731N`）實機 `v1.15.103` 日誌與使用者回報，精準修復 DynamicSpot 常駐待機膠囊誤封整個上方 16% 螢幕導致分頁與按鈕無法點擊的問題，並新增完整的「調整音量／音量條防誤觸保護」：
+
+> 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
+
+---
+
+## 主要更新內容
+
+### 1. 修復 DynamicSpot 常駐待機小膠囊誤封頂部分頁與角落按鈕
+- **`AutoAdAccessibilityService.findOccludingWindowAt()`**：
+  - 保留點進 DynamicSpot 膠囊本體之精確遮擋攔截，但將全寬保護條件修正為僅在 DynamicSpot 真正向下展開（`bounds.bottom > maxOf(statusBarSafeHeight + 48, maxH * 0.065f)`）或 SystemUI 彈出 Heads-Up 通知橫幅時，才以實際 `bounds.bottom + 32` 為界啟用全寬封鎖，徹底移除硬編碼 `16%` 高度閾值。
+  - 解除 Flip 5 上 DynamicSpot 常駐膠囊（`bottom=118`）對下方【首頁／步數／時間／遊戲】分頁列（`y≈310`）、右上禮物盒與廣告關閉鈕的誤攔截。
+
+### 2. 新增「調整音量／音量條」雙重防誤觸保護
+- **系統音量條與 Samsung Sound Assistant 即時視窗攔截**：
+  - `AppConfig` 納入 `com.samsung.android.soundassistant`；`AutoAdAccessibilityService` 新增 `isVolumeControlWindow()`，透過標題／節點文字及精確浮動視窗幾何條件辨識系統音量面板與 Samsung One UI 側邊音量條（並排除正常狀態列、底部手勢列與側邊窄手勢條），一旦開啟立即全面暫停點擊與滑動（`VOLUME_BAR_OPEN`）。
+- **`AudioManager` 音量變動 3 秒安全冷卻**：
+  - 新增 `isVolumeRecentlyAdjusted()` 監測媒體／鈴聲／通知／鬧鐘音量簽章變動，於實體按鍵調整音量當下起 3 秒內 (`VOLUME_ADJUSTING_GRACE`) 自動暫停所有自動手勢，並於 `AutomationEngine` 寫入 `[安全防護]` 與懸浮提示 `[安全] 音量調整暫停中`。
+
+---
+
+## 建置與測試驗證
+- **目標 Gradle 單元測試 (`:app:testDebugUnitTest --no-daemon` 篩選 `v115104.*` / `v115103.*` / `v115102.*` / `v115101.*` / `v115100.*` / `v1159*` / `v1158*` / `UpdateCheckerTest`)**：25 個測試套件、112 項測試全數通過 (0 failures / 0 errors / 0 skipped)，含新增 `V1_15_104SimulationTest` 5 項測試（本目標測試範圍未包含舊版 m1/tier1/tier2 測試）。
+- **Python 壓力測試 (`stress_harness_m1.py` / `m2.py` / `m3.py`)**：全數以 exit code 0 通過。
+- **正式簽章建置 (`:app:assembleRelease`)**：建置成功，產出已簽章 `app-release.apk`。
+
+---
+
+## 歷史版本資訊 (v1.15.103)
+- 版本名稱：v1.15.103
+- 版本代碼：versionCode 136, versionName "1.15.103"
+- 發布類型：正式版本 (Release)
+
+### 概述
 本版本針對 Flip 5（`SM-F731N`）於 `v1.15.102` 期間回報跳轉至 LINE 主程式群組並差點誤觸退出以及外部應用／通知誤點問題，從實體診斷日誌與原始碼完整定位根因，建立四層不可繞過的安全硬閘門，並順帶修復跨輪 `5張抽一次` 退避冷卻重置漏洞：
 
 > 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。

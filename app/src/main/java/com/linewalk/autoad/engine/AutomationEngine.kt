@@ -693,12 +693,21 @@ class AutomationEngine private constructor(private val context: Context) {
         refreshKeepScreenWakeLock()
         val shadeReason = service.hasActiveNotificationShadeOrTopBanner()
         if (!shadeReason.isNullOrBlank()) {
+            val isVolumePause = shadeReason.startsWith("VOLUME_")
             val nowShade = System.currentTimeMillis()
             if (nowShade - lastNotificationShadeLogMs >= 8000L) {
                 lastNotificationShadeLogMs = nowShade
-                appendLog("[安全防護] 偵測到系統通知列開啟 ($shadeReason)，暫停點擊等待關閉...")
+                if (isVolumePause) {
+                    appendLog("[安全防護] 偵測到正在調整音量 ($shadeReason)，暫停點擊避免誤觸音量條...")
+                } else {
+                    appendLog("[安全防護] 偵測到系統通知列開啟 ($shadeReason)，暫停點擊等待關閉...")
+                }
             }
-            updateDetail("[安全] 系統通知列開啟中，暫停操作...", "[安全] 通知列開啟暫停中")
+            if (isVolumePause) {
+                updateDetail("[安全] 音量調整中，暫停操作避免誤觸音量條...", "[安全] 音量調整暫停中")
+            } else {
+                updateDetail("[安全] 系統通知列開啟中，暫停操作...", "[安全] 通知列開啟暫停中")
+            }
             return
         }
         if (AppConfig.isGamePackage(fgPkg)) {

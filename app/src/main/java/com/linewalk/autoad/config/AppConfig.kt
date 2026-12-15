@@ -242,6 +242,7 @@ class AppConfig(context: Context) {
         val PASSIVE_OVERLAY_UTILITY_PACKAGES = setOf(
             "com.android.systemui",
             "com.jamworks.dynamicspot",
+            "com.samsung.android.soundassistant",
             "com.linewalk.autoad",
             "com.samsung.android.honeyboard",
             "com.samsung.android.app.smartcapture",
@@ -259,6 +260,7 @@ class AppConfig(context: Context) {
             val lower = pkg.lowercase()
             return lower.contains("dynamicspot") ||
                 lower.contains("dynamicisland") ||
+                lower.contains("soundassistant") ||
                 lower.contains("inputmethod") ||
                 lower.contains("smartcapture") ||
                 lower.contains("screenshot")
