@@ -102,38 +102,42 @@ jobs:
       - name: Update Tag and Publish APK to GitHub Releases
         run: |
           git tag -f latest-apk
-          git tag -f v1.15.104
+          git tag -f v1.15.105
           git push -f origin latest-apk || true
-          git push -f origin v1.15.104 || true
+          git push -f origin v1.15.105 || true
 
       - name: Publish APK to GitHub Releases (latest-apk)
         uses: softprops/action-gh-release@v2
         with:
             tag_name: latest-apk
-            name: "散步趣助手 v1.15.104 (修復 DynamicSpot 待機膠囊誤封分頁列並新增音量條與調整音量雙重防誤觸保護 - Run #${{ github.run_number }})"
+            name: "散步趣助手 v1.15.105 (Unity 隱私權與 AdChoices 自動返回、進度條廣告防誤滑跳網頁、嚴格遵守自訂秒數不提早強退 - Run #${{ github.run_number }})"
             body: |
-              **散步趣助手 v1.15.104 (Run #${{ github.run_number }}) - 修復 DynamicSpot 待機膠囊誤封分頁列並新增音量條與調整音量雙重防誤觸保護 (相容歷代版本 v1.15.103, v1.15.102, v1.15.101, v1.15.100, v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
-              1. **【修復 DynamicSpot 待機膠囊誤封頂部分頁與按鈕】**：
-                 - 移除全寬硬編碼 16% 禁區上限，僅在 DynamicSpot 真正向下展開或 SystemUI 彈出 Heads-Up 通知橫幅時以實際 `bounds.bottom + 32` 進行全寬阻擋；Flip 5 待機小膠囊 (`bottom=118`) 不再鎖死【首頁／步數／時間／遊戲】分頁列與右上角禮物盒／廣告關閉鈕。
-              2. **【新增系統音量條與調整音量 3 秒防誤觸保護】**：
-                 - `AppConfig` 納入 `com.samsung.android.soundassistant`，並於 `AutoAdAccessibilityService` 實作系統音量條視窗識別 (`VOLUME_BAR_OPEN`) 與 `AudioManager` 音量變動 3 秒安全冷卻 (`VOLUME_ADJUSTING_GRACE`)；調整音量與音量條可見期間全面暫停點擊與滑動，同時不誤攔正常狀態列與全螢幕手勢條。
-              3. **【測試與建置驗證】**：
-                 - 新增 `V1_15_104SimulationTest`（5 項測試），目標 Gradle 單元測試 25 套件 112 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 137 / versionName 1.15.104，完整保留歷代 APK 與發布紀錄）。
+              **散步趣助手 v1.15.105 (Run #${{ github.run_number }}) - Unity 隱私權與 AdChoices 自動返回、進度條廣告防誤滑跳網頁、嚴格遵守自訂秒數不提早強退 (相容歷代版本 v1.15.104, v1.15.103, v1.15.102, v1.15.101, v1.15.100, v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
+              1. **【Unity 隱私權與 `AdChoices` 自動返回脫困】**：
+                 - 偵測 Unity Ads「與您隱私權相關的訊息 / 全網退出 / 檢舉廣告」時優先點擊左上 `[返回]`（絕不誤點全網退出），無按鈕或為 `AdChoices` 白頁時直接發送強制返回鍵安全退回廣告。
+              2. **【底部進度條廣告像素保護，靜候 `X` 出現】**：
+                 - 新增 `hasActiveBottomAdProgressBar()` 偵測底部進度條，播放中全面禁止 `SwipedToReveal` 滑動與 `備援盲點` 亂點，並排除「探索／FedEx／Criteo」品牌網頁 CTA，防止反覆跳轉 Chrome 暫停進度條。
+              3. **【嚴格對齊使用者設定秒數不提早重啟】**：
+                 - 將倒數截止、結束卡與看門狗門檻全面動態對齊 `effectiveLimitSec`，設定 90 秒或進度條播放中絕不於 45s–55s 提前盲點或 `ForceBringGameToFront` 重啟 App。
+              4. **【測試與建置驗證】**：
+                 - 新增 `V1_15_105SimulationTest`（5 項測試），目標 Gradle 單元測試 26 套件 117 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 138 / versionName 1.15.105，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false
 
-      - name: Publish Versioned APK to GitHub Releases (v1.15.104)
+      - name: Publish Versioned APK to GitHub Releases (v1.15.105)
         uses: softprops/action-gh-release@v2
         with:
-            tag_name: v1.15.104
-            name: "散步趣助手 v1.15.104 (修復 DynamicSpot 待機膠囊誤封分頁列並新增音量條與調整音量雙重防誤觸保護)"
+            tag_name: v1.15.105
+            name: "散步趣助手 v1.15.105 (Unity 隱私權與 AdChoices 自動返回、進度條廣告防誤滑跳網頁、嚴格遵守自訂秒數不提早強退)"
             body: |
-              **散步趣助手 v1.15.104 (Run #${{ github.run_number }}) - 修復 DynamicSpot 待機膠囊誤封分頁列並新增音量條與調整音量雙重防誤觸保護**
-              1. **【修復 DynamicSpot 待機膠囊誤封頂部分頁與按鈕】**：
-                 - 移除全寬硬編碼 16% 禁區上限，僅在 DynamicSpot 真正向下展開或 SystemUI 彈出 Heads-Up 通知橫幅時以實際 `bounds.bottom + 32` 進行全寬阻擋；Flip 5 待機小膠囊 (`bottom=118`) 不再鎖死【首頁／步數／時間／遊戲】分頁列與右上角禮物盒／廣告關閉鈕。
-              2. **【新增系統音量條與調整音量 3 秒防誤觸保護】**：
-                 - `AppConfig` 納入 `com.samsung.android.soundassistant`，並於 `AutoAdAccessibilityService` 實作系統音量條視窗識別 (`VOLUME_BAR_OPEN`) 與 `AudioManager` 音量變動 3 秒安全冷卻 (`VOLUME_ADJUSTING_GRACE`)；調整音量與音量條可見期間全面暫停點擊與滑動，同時不誤攔正常狀態列與全螢幕手勢條。
-              3. **【測試與建置驗證】**：
-                 - 新增 `V1_15_104SimulationTest`（5 項測試），目標 Gradle 單元測試 25 套件 112 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 137 / versionName 1.15.104，完整保留歷代 APK 與發布紀錄）。
+              **散步趣助手 v1.15.105 (Run #${{ github.run_number }}) - Unity 隱私權與 AdChoices 自動返回、進度條廣告防誤滑跳網頁、嚴格遵守自訂秒數不提早強退**
+              1. **【Unity 隱私權與 `AdChoices` 自動返回脫困】**：
+                 - 偵測 Unity Ads「與您隱私權相關的訊息 / 全網退出 / 檢舉廣告」時優先點擊左上 `[返回]`（絕不誤點全網退出），無按鈕或為 `AdChoices` 白頁時直接發送強制返回鍵安全退回廣告。
+              2. **【底部進度條廣告像素保護，靜候 `X` 出現】**：
+                 - 新增 `hasActiveBottomAdProgressBar()` 偵測底部進度條，播放中全面禁止 `SwipedToReveal` 滑動與 `備援盲點` 亂點，並排除「探索／FedEx／Criteo」品牌網頁 CTA，防止反覆跳轉 Chrome 暫停進度條。
+              3. **【嚴格對齊使用者設定秒數不提早重啟】**：
+                 - 將倒數截止、結束卡與看門狗門檻全面動態對齊 `effectiveLimitSec`，設定 90 秒或進度條播放中絕不於 45s–55s 提前盲點或 `ForceBringGameToFront` 重啟 App。
+              4. **【測試與建置驗證】**：
+                 - 新增 `V1_15_105SimulationTest`（5 項測試），目標 Gradle 單元測試 26 套件 117 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 138 / versionName 1.15.105，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false

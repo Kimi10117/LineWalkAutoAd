@@ -1,13 +1,52 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
-- 版本名稱：v1.15.104
-- 版本代碼：versionCode 137, versionName "1.15.104"
+- 版本名稱：v1.15.105
+- 版本代碼：versionCode 138, versionName "1.15.105"
 - 發布類型：正式版本 (Release)
 
 ---
 
 ## 概述
+本版本依據使用者提供的 89.2 秒實錄螢幕影片，完整定位並修復「Unity Ads 隱私權／AdChoices 資訊頁卡死」、「底部藍條進度廣告遭誤滑與盲點反覆跳轉網頁」以及「設定 90 秒但未滿設定秒數即於 ~53s 提早強退重啟 App」三大問題：
+
+> 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
+
+---
+
+## 主要更新內容
+
+### 1. Unity 隱私權彈窗與 `AdChoices` 白頁自動返回脫困
+- **`AdCloserHandler`（Step 1A-5）**：
+  - 偵測進入 Unity Ads / ironSource 隱私權說明頁（「與您隱私權相關的訊息」「請求您的資料」「檢舉廣告」「全網退出」「資料主體權利」「我們的隱私權政策」）時，優先點擊畫面上半部明確 `[返回]` 按鈕（嚴格排除「全網退出」「隱私」「檢舉」「資料」「政策」等選項），無明確按鈕則直接發送強制返回鍵安全退回廣告。
+  - 偵測進入獨立 `AdChoices` 白頁時，嚴禁盲點空白畫面，立即發送強制返回鍵退回原廣告。
+- **`NodeInspector.EXCLUDE_TEXTS`**：全面排除「隱私」「全網退出」「檢舉廣告」「請求您的資料」「組建資訊」「資料主體」「AdChoices」「Privacy」「About this ad」「Why this ad」。
+
+### 2. 底部進度條廣告像素保護（靜待 `X` 出現，不再誤滑與盲點跳網頁）
+- **`AdCloserHandler.hasActiveBottomAdProgressBar()`**：
+  - 即時掃描畫面底緣（或三大金剛鍵上緣）是否存在高彩度且持續向右推進的廣告進度條（佔據寬度 6%~96%）。
+  - 凡偵測到正在播放之底部進度條，**全面禁止 `shouldMidAdRevealSwipe` 滑動、禁止 `備援盲點` 試探與提早返回鍵**，並在 `hasStoreOrEndCardMarkers` 補入「探索／瞭解更多／立即查看／立即查詢／FedEx／Criteo／AdChoices」等品牌網站 CTA 關鍵字避免誤觸，靜候進度條走完出現真實 `X` 後一鍵關閉。
+
+### 3. 嚴格遵守使用者設定的廣告等待秒數（杜絕 90 秒設定於 ~53s 提早重啟 App）
+- **`AdCloserHandler`**：
+  - 將 `countdownHardCutoffSec`、`endCardOrRedirectBackMinSec` (42s)、`lateFallbackOrBackMinSec` (45s)、`META_POST_SKIP_STUCK` 與 Step 9 看門狗全面改以 `effectiveLimitSec = getEffectiveWatchdogLimitSec(config.maxAdWaitSeconds)` 與 `extraWaitSec = max(0, effectiveLimitSec - 65)` 動態對齊。
+  - 當使用者設定超過預設 65 秒（例如 90 秒）或底部進度條仍在播放中，`trySafeEndCardOrRedirectBack()` 即使吞鍵 2 次亦絕不提前回傳 `ForceBringGameToFront` 重啟 App，確保完整等到設定秒數或真實 `X` 出現。
+
+---
+
+## 建置與測試驗證
+- **目標 Gradle 單元測試 (`:app:testDebugUnitTest --no-daemon` 篩選 `v115105.*` / `v115104.*` / `v115103.*` / `v115102.*` / `v115101.*` / `v115100.*` / `v1159*` / `v1158*` / `UpdateCheckerTest`)**：26 個測試套件、117 項測試全數通過 (0 failures / 0 errors / 0 skipped)，含新增 `V1_15_105SimulationTest` 5 項測試（本目標測試範圍未包含舊版 m1/tier1/tier2 測試）。
+- **Python 壓力測試 (`stress_harness_m1.py` / `m2.py` / `m3.py`)**：全數以 exit code 0 通過。
+- **正式簽章建置 (`:app:assembleRelease`)**：建置成功，產出已簽章 `app-release.apk`。
+
+---
+
+## 歷史版本資訊 (v1.15.104)
+- 版本名稱：v1.15.104
+- 版本代碼：versionCode 137, versionName "1.15.104"
+- 發布類型：正式版本 (Release)
+
+### 概述
 本版本依據 Flip 5（`SM-F731N`）實機 `v1.15.103` 日誌與使用者回報，精準修復 DynamicSpot 常駐待機膠囊誤封整個上方 16% 螢幕導致分頁與按鈕無法點擊的問題，並新增完整的「調整音量／音量條防誤觸保護」：
 
 > 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。

@@ -300,7 +300,8 @@ class NodeInspector {
         )
 
         private val EXCLUDE_TEXTS = (listOf(
-            "同意並繼續", "隱私權", "條款", "不看廣告",
+            "同意並繼續", "隱私權", "隱私", "全網退出", "檢舉廣告", "請求您的資料", "組建資訊", "資料主體",
+            "AdChoices", "Privacy", "About this ad", "Why this ad", "條款", "不看廣告",
             "遊玩", "輕鬆", "adjoe", "Sponsored", "line points game",
             "開啟商店", "前往商店", "安裝", "下載", "立即下載", "免費下載",
             "去逛逛", "立即購買", "立即預訂", "BOOK", "SHOP", "INSTALL", "DOWNLOAD",

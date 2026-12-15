@@ -853,6 +853,63 @@ class AdCloserHandler(
             linePromoCloseClicks = 0
         }
 
+        // 1A-5. Unity Ads / ironSource 隱私權資訊頁 & AdChoices 白頁自動返回防護：
+        // 若誤觸廣告角落圖示進入「與您隱私權相關的訊息 / 全網退出 / 檢舉廣告」或獨立「AdChoices」白頁，
+        // 優先點擊左上明確 [返回] 鈕，無按鈕或為 AdChoices 白頁則直接派發強制返回鍵退回廣告！
+        val compactOcrTexts = ocrItems.map { it.text.replace(" ", "").trim() }
+        val isUnityPrivacySheet = compactOcrTexts.any { t ->
+            t.contains("與您隱私權相關") ||
+                t.contains("隱私權相關的訊息") ||
+                t.contains("此廣告由Unity提供", ignoreCase = true) ||
+                t.contains("資料主體權利") ||
+                t.contains("全網退出")
+        } || (
+            compactOcrTexts.any { it.contains("請求您的資料") } &&
+                compactOcrTexts.any { it.contains("檢舉廣告") }
+            ) || (
+            compactOcrTexts.any { it.contains("Unity", ignoreCase = true) } &&
+                compactOcrTexts.any { it.contains("我們的隱私權政策") || it.contains("Privacyinfo", ignoreCase = true) }
+            )
+        if (isUnityPrivacySheet) {
+            hasAdActuallyShown = true
+            val privacyBackItem = ocrItems.firstOrNull { item ->
+                val cy = item.bounds.centerY()
+                val t = item.text.replace(" ", "").trim()
+                val excludedWord = t.contains("退出") || t.contains("隱私") ||
+                    t.contains("檢舉") || t.contains("資料") || t.contains("政策")
+                cy < sh * 0.35f && !excludedWord && (
+                    t == "返回" || t.equals("Back", ignoreCase = true) ||
+                        t == "關閉" || t.equals("Close", ignoreCase = true)
+                    )
+            }
+            if (privacyBackItem != null) {
+                lastClickedAdLabel = "隱私權頁面[返回]"
+                recordAndClick(service, privacyBackItem.bounds, allowBlacklist = false, label = "隱私權頁面[返回]")
+                return AdStepResult.ClickedCloseOrSkip("隱私權頁面[返回]", privacyBackItem.bounds)
+            }
+            lastBackActionTimeMs = System.currentTimeMillis()
+            if (service.safeNavigateBack(minIntervalMs = 600L, allowInGame = true, forceEscapeAdPackage = true)) {
+                return AdStepResult.WatchdogBackTriggered(elapsedSec, "隱私權頁面安全返回鍵")
+            } else {
+                logThrottledBackReject(service, "隱私權頁面安全返回鍵")
+            }
+        }
+
+        val isAdChoicesInfoPage = ocrItems.size <= 6 && ocrItems.any { item ->
+            val cy = item.bounds.centerY()
+            val t = item.text.replace(" ", "").trim()
+            cy < sh * 0.28f && t.contains("AdChoices", ignoreCase = true)
+        }
+        if (isAdChoicesInfoPage) {
+            hasAdActuallyShown = true
+            lastBackActionTimeMs = System.currentTimeMillis()
+            if (service.safeNavigateBack(minIntervalMs = 600L, allowInGame = true, forceEscapeAdPackage = true)) {
+                return AdStepResult.WatchdogBackTriggered(elapsedSec, "AdChoices頁面安全返回鍵")
+            } else {
+                logThrottledBackReject(service, "AdChoices頁面安全返回鍵")
+            }
+        }
+
         // 1A-3. Meta 輪播廣告 / 外部跳轉安全防死循環返回機制：
         // 若剛剛剛從外部瀏覽器/Custom Tabs 透過返回鍵回到廣告畫面：
         // 由於點擊該廣告角落或畫面會再度觸發跳轉外部網頁，因此切勿再點擊畫面！
@@ -1127,13 +1184,15 @@ class AdCloserHandler(
         if (rawRemainingSec != null || rewardGrantedOcr != null) {
             hasAdActuallyShown = true
         }
-        val countdownHardCutoffSec = minOf(48, (config.maxAdWaitSeconds * 0.78).toInt().coerceAtLeast(35))
+        val baseWatchdogLimitSec = getEffectiveWatchdogLimitSec(config.maxAdWaitSeconds)
+        val baseExtraWaitSec = (baseWatchdogLimitSec - 65).coerceAtLeast(0)
+        val countdownHardCutoffSec = minOf(48 + baseExtraWaitSec, (baseWatchdogLimitSec * 0.78).toInt().coerceAtLeast(35))
         val isActiveVerifiedCountdown = rawRemainingSec != null &&
             rawRemainingSec in 2..15 &&
             staleCountdownTicks < 6 &&
             (countdownWithSource.second.startsWith("kw(") || countdownWithSource.second == "rewardPending")
         val effectiveCutoffSec = if (isActiveVerifiedCountdown) {
-            (config.maxAdWaitSeconds - 2).coerceAtLeast(countdownHardCutoffSec)
+            (baseWatchdogLimitSec - 2).coerceAtLeast(countdownHardCutoffSec)
         } else {
             countdownHardCutoffSec
         }
@@ -1904,6 +1963,10 @@ class AdCloserHandler(
         }
 
         val now = System.currentTimeMillis()
+        val effectiveLimitSec = getEffectiveWatchdogLimitSec(config.maxAdWaitSeconds)
+        val extraWaitSec = (effectiveLimitSec - 65).coerceAtLeast(0)
+        val hasBottomProgressBar = hasActiveBottomAdProgressBar(screenBitmap, sw, sh)
+        val allowEarlyForceEscape = effectiveLimitSec <= 65 && !hasBottomProgressBar
 
         // 7B. 廣告結束卡片 (End Card) 快速識別與安全返回：
         // 現代全螢幕廣告 (如 Meta/Google Ads/Facebook) 播放完畢後會顯示純靜態結尾卡片 (如『Download Facebook from Meta』)，
@@ -1950,12 +2013,12 @@ class AdCloserHandler(
             t.contains("pre-register") || t.contains("preregister") ||
                 t.contains("預先註冊") || t.contains("預先登錄") || t.contains("事前登錄")
         }
-        val endCardOrRedirectBackMinSec = if (isPreRegisterShowcaseAd) 56 else 42
-        val lateFallbackOrBackMinSec = if (isPreRegisterShowcaseAd) 56 else 45
+        val endCardOrRedirectBackMinSec = (if (isPreRegisterShowcaseAd) 56 else 42) + extraWaitSec
+        val lateFallbackOrBackMinSec = (if (isPreRegisterShowcaseAd) 56 else 45) + extraWaitSec
 
         val isOutsideGame = !isGame && !isAd
 
-        // Compatibility contract: isEndCard && elapsedSec >= 15 (upgraded to 42s in v1.15.67, 56s for 60s Pre-register ads in v1.15.91)
+        // Compatibility contract: isEndCard && elapsedSec >= 15 (upgraded to 42s in v1.15.67, 56s for 60s Pre-register ads in v1.15.91, dynamically shifted with maxAdWaitSeconds)
         if (isEndCard && elapsedSec >= endCardOrRedirectBackMinSec && (elapsedSec >= 15 || rewardGrantedOcr != null) && now - lastBackActionTimeMs >= 2500L) {
             hasAdActuallyShown = true
             // 若首次結束卡片返回鍵遭內嵌廣告吞噬，且本支廣告從未發生過角落誤觸拉黑，
@@ -1970,7 +2033,14 @@ class AdCloserHandler(
             if (endCardFallbackTapAttempted) {
                 lastFallbackCornerTimeMs = max(lastFallbackCornerTimeMs, now + 4000L)
             }
-            trySafeEndCardOrRedirectBack(service, elapsedSec, "廣告結束卡片安全返回鍵", "END_CARD_BACK_SWALLOWED")?.let { return it }
+            trySafeEndCardOrRedirectBack(
+                service = service,
+                elapsedSec = elapsedSec,
+                actionLabel = "廣告結束卡片安全返回鍵",
+                escalateTag = "END_CARD_BACK_SWALLOWED",
+                allowEarlyForceEscape = allowEarlyForceEscape,
+                effectiveLimitSec = effectiveLimitSec
+            )?.let { return it }
         }
 
         // 8B. 主動安全返回策略與熱區防護：
@@ -1984,7 +2054,7 @@ class AdCloserHandler(
 
         if (remainingSec == null && elapsedSec >= 5) {
             if (isFacebookAdPkg && !isMetaWebPreview && closeClickCount >= 1 &&
-                elapsedSec >= 40 && now - lastAdClickTimeMs >= 12_000L && now - lastBackActionTimeMs >= 2500L
+                elapsedSec >= 40 + extraWaitSec && now - lastAdClickTimeMs >= 12_000L && now - lastBackActionTimeMs >= 2500L
             ) {
                 lastBackActionTimeMs = now
                 trySafeEndCardOrRedirectBack(
@@ -1992,14 +2062,23 @@ class AdCloserHandler(
                     elapsedSec = elapsedSec,
                     actionLabel = "Meta略過後安全返回鍵",
                     escalateTag = "META_POST_SKIP_STUCK",
-                    forceEscapeAdPackage = true
+                    forceEscapeAdPackage = true,
+                    allowEarlyForceEscape = allowEarlyForceEscape,
+                    effectiveLimitSec = effectiveLimitSec
                 )?.let { return it }
             }
 
             // 重定向拉回後安全返回：必須在廣告播滿至少 42 秒（Pre-register 展示型廣告滿 56 秒）且畫面無關閉鈕時才允許返回鍵關閉！
             if (redirectCount > 0 && !isGame && !isMetaWebPreview && elapsedSec >= endCardOrRedirectBackMinSec && now - lastBackActionTimeMs >= 2500L) {
                 lastBackActionTimeMs = now
-                trySafeEndCardOrRedirectBack(service, elapsedSec, "重定向安全返回鍵", "POST_REDIRECT_BACK_SWALLOWED")?.let { return it }
+                trySafeEndCardOrRedirectBack(
+                    service = service,
+                    elapsedSec = elapsedSec,
+                    actionLabel = "重定向安全返回鍵",
+                    escalateTag = "POST_REDIRECT_BACK_SWALLOWED",
+                    allowEarlyForceEscape = allowEarlyForceEscape,
+                    effectiveLimitSec = effectiveLimitSec
+                )?.let { return it }
             }
 
             // 廣告已明確獲得獎勵：優先派發安全系統返回鍵關閉廣告回到遊戲！
@@ -2038,8 +2117,8 @@ class AdCloserHandler(
                 }
             }
 
-            // 備援盲點與安全返回：僅在廣告播放超過 45 秒（Pre-register 展示型廣告滿 56 秒）且無關閉鈕時觸發
-            if (elapsedSec >= lateFallbackOrBackMinSec) {
+            // 備援盲點與安全返回：僅在超過動態安全下限且非底部進度條播放中時觸發（或達使用者設定秒數上限）
+            if (elapsedSec >= lateFallbackOrBackMinSec && (!hasBottomProgressBar || elapsedSec >= effectiveLimitSec)) {
                 // 若已經發生過外部重定向，嚴禁一般盲點輪點角落熱區以免再度跳轉 Google Play；
                 // 但若重定向僅為 SDK 自動跳轉（redirectPointCounts 與 blacklistedPoints 皆為空）且首次返回鍵遭吞噬，
                 // 允許在升級 CLEAR_TASK 前試探 1 次無文字遮擋的頂部右上角安全關閉熱區。
@@ -2052,7 +2131,14 @@ class AdCloserHandler(
                     }
                     if (now - lastBackActionTimeMs >= 2000L) {
                         lastBackActionTimeMs = now
-                        trySafeEndCardOrRedirectBack(service, elapsedSec, "末期安全返回鍵", "LATE_REDIRECT_BACK_SWALLOWED")?.let { return it }
+                        trySafeEndCardOrRedirectBack(
+                            service = service,
+                            elapsedSec = elapsedSec,
+                            actionLabel = "末期安全返回鍵",
+                            escalateTag = "LATE_REDIRECT_BACK_SWALLOWED",
+                            allowEarlyForceEscape = allowEarlyForceEscape,
+                            effectiveLimitSec = effectiveLimitSec
+                        )?.let { return it }
                     }
                 } else {
                     // 若未發生重定向，輪流嘗試已過濾狀態列與黑名單的右上角備援熱區與安全返回鍵（盲點試探不自我納入黑名單）
@@ -2071,7 +2157,9 @@ class AdCloserHandler(
                             service = service,
                             elapsedSec = elapsedSec,
                             actionLabel = "超時安全返回鍵",
-                            escalateTag = "END_CARD_BACK_SWALLOWED"
+                            escalateTag = "END_CARD_BACK_SWALLOWED",
+                            allowEarlyForceEscape = allowEarlyForceEscape,
+                            effectiveLimitSec = effectiveLimitSec
                         )?.let { return it }
                     }
                 }
@@ -2115,12 +2203,26 @@ class AdCloserHandler(
                     t.contains("安裝") ||
                     t.contains("安装") ||
                     t.contains("下載") ||
+                    t.contains("探索") ||
+                    t.contains("瞭解更多") ||
+                    t.contains("了解更多") ||
+                    t.contains("立即查看") ||
+                    t.contains("立即查詢") ||
+                    t.contains("前往") ||
+                    t.contains("官網") ||
+                    t.contains("LearnMore", ignoreCase = true) ||
+                    t.contains("Visit", ignoreCase = true) ||
+                    t.contains("ShopNow", ignoreCase = true) ||
+                    t.contains("FedEx", ignoreCase = true) ||
+                    t.contains("Criteo", ignoreCase = true) ||
+                    t.contains("AdChoices", ignoreCase = true) ||
                     t.contains("$")
             }
             val shouldMidAdRevealSwipe = elapsedSec in 12..40 &&
                 closeClickCount == 0 &&
                 revealSwipeCount < 2 &&
                 !isMetaAd &&
+                !hasBottomProgressBar &&
                 !hasStoreOrEndCardMarkers
             if ((hasPlayableKeywords && !hasStoreOrEndCardMarkers) || shouldMidAdRevealSwipe) {
                 revealSwipeCount++
@@ -2138,9 +2240,9 @@ class AdCloserHandler(
             }
         }
 
-        // 9. 防卡死 Watchdog：若單支廣告超過最大等待秒數 (預設 65 秒)，以計時強制返回鍵突破容器防護強制退回；
+        // 9. 防卡死 Watchdog：若單支廣告超過有效計時上限 (含使用者設定與 Ad 2 of 2 寬限)，以計時強制返回鍵突破容器防護強制退回；
         // 若連續 2 次強制返回仍無法脫離第三方容器／卡死畫面，回傳 ForceBringGameToFront 拉回散步趣。
-        if (elapsedSec >= config.maxAdWaitSeconds && now - lastBackActionTimeMs >= 2000L) {
+        if (elapsedSec >= effectiveLimitSec && now - lastBackActionTimeMs >= 2000L) {
             if (watchdogForceBackAttempts >= 2) {
                 lastBackActionTimeMs = now
                 val reason = service.lastBackRejectReason.ifBlank { "FORCE_BACK_2_ATTEMPTS_NO_ESCAPE" }
@@ -2473,14 +2575,108 @@ class AdCloserHandler(
             ))
     }
 
+    /**
+     * 偵測畫面底邊（或三大金剛鍵上方邊界）是否存在正在向右推進的高彩度廣告進度條：
+     * 只要左側起點呈現一致的高彩度顏色並佔據 6%~96% 寬度、右側為不同底色軌道，即代表廣告仍在播放進度中。
+     */
+    internal fun hasActiveBottomAdProgressBar(
+        screenBitmap: Bitmap,
+        sw: Int,
+        sh: Int
+    ): Boolean {
+        if (sw < 120 || sh < 240) return false
+        return try {
+            val bw = min(sw, screenBitmap.width)
+            val bh = min(sh, screenBitmap.height)
+            if (bw < 120 || bh < 240) return false
+            val bottomEdgeY = if (currentHasThreeButtonNavBar && currentEffectiveBottomY in (bh * 0.80f).toInt()..bh) {
+                currentEffectiveBottomY
+            } else {
+                bh
+            }
+            val bandHeight = max(10, (bh * 0.008f).toInt())
+            val startY = (bottomEdgeY - bandHeight).coerceAtLeast(0)
+            val sampleCount = 40
+            val sampleXs = IntArray(sampleCount) { idx ->
+                val ratio = 0.02f + (0.96f * idx / (sampleCount - 1))
+                (bw * ratio).toInt().coerceIn(0, bw - 1)
+            }
+
+            var y = startY
+            while (y < bottomEdgeY) {
+                var seedIdx = -1
+                var seedR = 0
+                var seedG = 0
+                var seedB = 0
+                for (i in 0..2) {
+                    val px = screenBitmap.getPixel(sampleXs[i], y)
+                    val r = (px shr 16) and 0xFF
+                    val g = (px shr 8) and 0xFF
+                    val b = px and 0xFF
+                    val maxC = max(r, max(g, b))
+                    val minC = min(r, min(g, b))
+                    if (maxC - minC >= 45 && maxC >= 45) {
+                        seedIdx = i
+                        seedR = r
+                        seedG = g
+                        seedB = b
+                        break
+                    }
+                }
+                if (seedIdx >= 0) {
+                    var filledEndIdx = seedIdx
+                    for (i in (seedIdx + 1) until sampleCount) {
+                        val px = screenBitmap.getPixel(sampleXs[i], y)
+                        val r = (px shr 16) and 0xFF
+                        val g = (px shr 8) and 0xFF
+                        val b = px and 0xFF
+                        val diff = max(kotlin.math.abs(r - seedR), max(kotlin.math.abs(g - seedG), kotlin.math.abs(b - seedB)))
+                        if (diff <= 45) {
+                            filledEndIdx = i
+                        } else {
+                            break
+                        }
+                    }
+                    val filledCount = filledEndIdx - seedIdx + 1
+                    val trackCount = (sampleCount - 1) - filledEndIdx
+                    if (filledCount in 3..37 && trackCount >= 2) {
+                        var trackDifferentCount = 0
+                        for (i in (filledEndIdx + 1) until sampleCount) {
+                            val px = screenBitmap.getPixel(sampleXs[i], y)
+                            val r = (px shr 16) and 0xFF
+                            val g = (px shr 8) and 0xFF
+                            val b = px and 0xFF
+                            val diff = max(kotlin.math.abs(r - seedR), max(kotlin.math.abs(g - seedG), kotlin.math.abs(b - seedB)))
+                            if (diff >= 45) {
+                                trackDifferentCount++
+                            }
+                        }
+                        if (trackDifferentCount >= max(2, trackCount / 2)) {
+                            return true
+                        }
+                    }
+                }
+                y += 2
+            }
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private fun trySafeEndCardOrRedirectBack(
         service: AutoAdAccessibilityService,
         elapsedSec: Int,
         actionLabel: String,
         escalateTag: String,
-        forceEscapeAdPackage: Boolean = false
+        forceEscapeAdPackage: Boolean = false,
+        allowEarlyForceEscape: Boolean = true,
+        effectiveLimitSec: Int = getEffectiveWatchdogLimitSec(config.maxAdWaitSeconds)
     ): AdStepResult? {
         if (swallowedEndCardBackAttempts >= 2) {
+            if (!allowEarlyForceEscape && elapsedSec < effectiveLimitSec) {
+                return null
+            }
             val fgPkg = service.getForegroundPackageName() ?: "unknown"
             return AdStepResult.ForceBringGameToFront(
                 elapsedSec,
