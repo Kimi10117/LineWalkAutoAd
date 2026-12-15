@@ -1,13 +1,56 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
-- 版本名稱：v1.15.102
-- 版本代碼：versionCode 135, versionName "1.15.102"
+- 版本名稱：v1.15.103
+- 版本代碼：versionCode 136, versionName "1.15.103"
 - 發布類型：正式版本 (Release)
 
 ---
 
 ## 概述
+本版本針對 Flip 5（`SM-F731N`）於 `v1.15.102` 期間回報跳轉至 LINE 主程式群組並差點誤觸退出以及外部應用／通知誤點問題，從實體診斷日誌與原始碼完整定位根因，建立四層不可繞過的安全硬閘門，並順帶修復跨輪 `5張抽一次` 退避冷卻重置漏洞：
+
+> 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
+
+---
+
+## 主要更新內容
+
+### 1. 徹底移出 `jp.naver.line.android` (LINE 本體) 白名單並解鎖返回保護
+- **`AppConfig`**：從 `DEFAULT_GAME_PACKAGES` 移除 `jp.naver.line.android`，並於讀寫 `targetGamePackages` 時自動過濾舊版殘留設定；將其納入 `EXTERNAL_SOCIAL_APP_PACKAGES` 與 `isMessagingOrSensitiveExternalApp()` 高敏感外部通訊清單，僅允許偵測《LINE 散步趣》本體套件 (`com.linecorp.LGWKTW`、`com.linecorp.LGWALK`)。
+- **`AutoAdAccessibilityService.safeNavigateBack()`**：移除對 `jp.naver.line.android` 的 `GAME_PROTECT` 返回鍵攔截。
+- **`NodeInspector` 與 `AdCloserHandler`**：全面封鎖 `jp.naver.line.android` 節點掃描與關鍵字匹配，從 `AD_CLOSE_TEXT_KEYWORDS` 移除裸字「退出」與「離開」，並於 `AdCloserHandler` 加入非遊戲且非廣告套件之強制零點擊切回遊戲防線。
+
+### 2. 底層 `AutoAdAccessibilityService` 五道手勢硬閘門與通知／動態島遮擋防護
+- **`performClick()` 與 `performSwipe()`**：在派發 `dispatchGesture` 前一律執行 Fail-Closed 硬驗證：
+  1. 本助手主設定頁不得位於前景 (`OWN_MAIN_ACTIVITY`)；
+  2. 裝置不得鎖屏或休眠 (`DEVICE_LOCKED`)；
+  3. 即時前景套件必須通過 `AppConfig.isGestureAllowedForPackage(fgPkg, allowAdContainerGestures)`（非《散步趣》本體且非明確處於 `AD_WATCHING` 授權之廣告容器一律攔截）；
+  4. 永久封鎖頂部中央動態島區域與極頂部狀態列邊緣（即使傳入 `allowTopSafeZone = true` 仍強制攔截），並禁止由狀態列或動態島起滑拉下通知列；
+  5. 透過即時 `windows` 層級檢查 (`findOccludingWindowAt` 與 `hasActiveNotificationShadeOrTopBanner`)，一旦座標落於 `com.android.systemui` 浮動通知橫幅 (Heads-Up Notification)、下拉通知列或 `com.jamworks.dynamicspot` 動態島展開卡片覆蓋範圍內（含外擴安全邊距），立即拒絕派發手勢並累加 `gestureBlockCount` 與記錄 `[安全攔截]` 日誌。
+
+### 3. 收緊 `KNOWN_AD_PACKAGES` 與外部應用「全零點擊」極速逃脫
+- **`AppConfig`**：從 `KNOWN_AD_PACKAGES` 移除獨立通訊／瀏覽器套件（`com.instagram.android`、`com.facebook.orca`、`com.facebook.lite`、`com.facebook.mlite`、`com.android.chrome`）。
+- **`AutomationEngine`**：
+  - `IN_GAME_SCAN` 期間不再誤將背景切出之 `com.facebook.katana` 等套件自動轉入 `AD_WATCHING`；僅 `AD_WATCHING` 與 `TRIGGER_AD_POPUP` 才授權廣告容器監控。
+  - `handleExternalAppGuard()` 完全移除外部 App 內的節點與幾何 X 點擊邏輯：進入 LINE 本體、Messenger、Instagram、WhatsApp 等高敏感通訊／社群應用時第 1 次即強制切回《LINE 散步趣》；其餘一般外部應用亦一律零點擊，僅發送安全返回鍵或切回遊戲。
+  - 偵測系統下拉通知列展開時自動暫停點擊等待收合，並在 `handleRoundCompletion()` 保留跨輪 `consecutiveFiveDrawLoadTimeouts` 與 `fiveDrawTimeoutCooldownUntilMs`，確保連續兩輪 `5張抽一次` 逾時確實觸發 15 分鐘退避冷卻。
+
+---
+
+## 建置與測試驗證
+- **目標 Gradle 單元測試 (`:app:testDebugUnitTest --no-daemon` 篩選 `v115103.*` / `v115102.*` / `v115101.*` / `v115100.*` / `v1159*` / `v1158*` / `UpdateCheckerTest`)**：24 個測試套件、107 項測試全數通過 (0 failures / 0 errors / 0 skipped)，含新增 `V1_15_103SimulationTest` 5 項測試（本目標測試範圍未包含舊版 m1/tier1/tier2 測試）。
+- **Python 壓力測試 (`stress_harness_m1.py` / `m2.py` / `m3.py`)**：全數以 exit code 0 通過。
+- **正式簽章建置 (`:app:assembleRelease`)**：建置成功，產出已簽章 `app-release.apk`。
+
+---
+
+## 歷史版本資訊 (v1.15.102)
+- 版本名稱：v1.15.102
+- 版本代碼：versionCode 135, versionName "1.15.102"
+- 發布類型：正式版本 (Release)
+
+### 概述
 本版本依據 Flip 5 `v1.15.101` 實機 83 輪（2.5 小時）長跑日誌進行精準優化：前版六大修復已驗證實現 0 斷路器、0 遊戲頁卡死、0 鎖屏與 0 錯誤，本版針對日誌中剩餘的兩項效率與看門狗損耗進行全面強化：
 
 > 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。

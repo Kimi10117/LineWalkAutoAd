@@ -34,6 +34,15 @@ class NodeInspector {
     ): MatchedNode? {
         if (root == null) return null
 
+        val rootPkg = try {
+            root.packageName?.toString().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        if (rootPkg.isNotEmpty() && !AppConfig.isGamePackage(rootPkg) && !AppConfig.isAdPackage(rootPkg)) {
+            return null
+        }
+
         val candidates = mutableListOf<MatchedNode>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
@@ -48,17 +57,16 @@ class NodeInspector {
                     val cy = rect.centerY()
 
                     val nodePkg = node.packageName?.toString().orEmpty()
-                    // 嚴格拒絕來自外部非廣告/非遊戲應用（如 Discord、SystemUI 通知橫幅、Google Play）的任何節點！
+                    // 嚴格拒絕來自外部非廣告/非遊戲應用（如 LINE 本體、Discord、SystemUI 通知橫幅、Google Play）的任何節點！
                     val isAllowedPackage = nodePkg.isEmpty() ||
                         AppConfig.isAdPackage(nodePkg) ||
-                        AppConfig.isGamePackage(nodePkg) ||
-                        nodePkg == "jp.naver.line.android"
+                        AppConfig.isGamePackage(nodePkg)
                     if (!isAllowedPackage) continue
 
                     // 嚴格排除頂部狀態列與中央通知橫幅 (依裝置螢幕比例自動計算頂部安全區高度)
                     val safeTopH = ScreenViewportCalibrator.getStatusBarSafeHeight(screenWidth, screenHeight)
                     val inTopNoticeZone = cx in (screenWidth * 0.18f).toInt()..(screenWidth * 0.82f).toInt() &&
-                        cy < screenHeight * 0.08f
+                        cy < screenHeight * 0.085f
                     if (inTopNoticeZone || cy < safeTopH) continue
 
                     // 排除懸浮窗本身、頂部中間 dynamicSpot 動態島
@@ -170,15 +178,28 @@ class NodeInspector {
 
     /**
      * 在無障礙節點樹中尋找包含特定關鍵字的按鈕（如「看廣告」、「領取」、「跳過」）。
+     * 預設僅允許《LINE 散步趣》及授權廣告容器節點，並一律避開頂部狀態列與中央動態島區域。
      */
     fun findNodeByKeywords(
         root: AccessibilityNodeInfo?,
         keywords: List<String>,
         screenWidth: Int,
         screenHeight: Int,
-        excludeKeywords: List<String> = emptyList()
+        excludeKeywords: List<String> = emptyList(),
+        allowedPackagesOnly: Boolean = true
     ): MatchedNode? {
         if (root == null) return null
+        if (allowedPackagesOnly) {
+            val rootPkg = try {
+                root.packageName?.toString().orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+            if (rootPkg.isNotEmpty() && !AppConfig.isGamePackage(rootPkg) && !AppConfig.isAdPackage(rootPkg)) {
+                return null
+            }
+        }
+        val safeTopH = ScreenViewportCalibrator.getStatusBarSafeHeight(screenWidth, screenHeight)
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
 
@@ -186,10 +207,21 @@ class NodeInspector {
             val node = queue.removeFirst()
             try {
                 if (node.isVisibleToUser) {
+                    val nodePkg = node.packageName?.toString().orEmpty()
+                    if (allowedPackagesOnly && nodePkg.isNotEmpty() &&
+                        !AppConfig.isGamePackage(nodePkg) && !AppConfig.isAdPackage(nodePkg)
+                    ) {
+                        continue
+                    }
+
                     val rect = Rect()
                     node.getBoundsInScreen(rect)
                     val cx = rect.centerX()
                     val cy = rect.centerY()
+
+                    val inTopNoticeZone = cx in (screenWidth * 0.18f).toInt()..(screenWidth * 0.82f).toInt() &&
+                        cy < screenHeight * 0.085f
+                    if (inTopNoticeZone || cy < safeTopH) continue
 
                     val minBoxW = maxOf(6, (screenWidth * 0.022f).toInt())
                     val minBoxH = maxOf(6, (screenHeight * 0.008f).toInt())
@@ -258,7 +290,7 @@ class NodeInspector {
 
         private val AD_CLOSE_TEXT_KEYWORDS = listOf(
             "略過廣告", "跳過廣告", "關閉廣告", "離開廣告", "退出廣告", "廣告略過",
-            "略過", "跳過", "關閉", "離開", "退出", "Skip Ad", "Skip ad", "Skip Ads",
+            "略過", "跳過", "關閉", "Skip Ad", "Skip ad", "Skip Ads",
             "Skip", "Next Ad", "Next ad", "NextAd", "Next", "下一則廣告", "下一個廣告", "下一則", "下一個",
             "Close", "スキップ", "広告をスキップ", "閉じる"
         )

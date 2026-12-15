@@ -76,10 +76,18 @@ class AppConfig(context: Context) {
         get() = prefs.getFloat(KEY_MATCH_THRESHOLD, 0.80f)
         set(value) = prefs.edit().putFloat(KEY_MATCH_THRESHOLD, value.coerceIn(0.65f, 0.98f)).apply()
 
-    /** 目標遊戲 Package Name 清單（支援台版/日版 LINE 散步趣） */
+    /** 目標遊戲 Package Name 清單（支援台版/日版 LINE 散步趣，嚴格排除 LINE 主程式本體） */
     var targetGamePackages: Set<String>
-        get() = prefs.getStringSet(KEY_TARGET_PACKAGES, DEFAULT_GAME_PACKAGES) ?: DEFAULT_GAME_PACKAGES
-        set(value) = prefs.edit().putStringSet(KEY_TARGET_PACKAGES, value).apply()
+        get() {
+            val saved = prefs.getStringSet(KEY_TARGET_PACKAGES, DEFAULT_GAME_PACKAGES)
+                ?.filter { isGamePackage(it) }
+                ?.toSet()
+            return if (saved.isNullOrEmpty()) DEFAULT_GAME_PACKAGES else saved
+        }
+        set(value) {
+            val sanitized = value.filter { isGamePackage(it) }.toSet().ifEmpty { DEFAULT_GAME_PACKAGES }
+            prefs.edit().putStringSet(KEY_TARGET_PACKAGES, sanitized).apply()
+        }
 
     /** 最近一次於前景偵測到的《LINE 散步趣》套件名稱（支援 LGWKTW 與 LGWALK 動態辨識） */
     var lastDetectedGamePackage: String?
@@ -130,8 +138,7 @@ class AppConfig(context: Context) {
 
         val DEFAULT_GAME_PACKAGES = setOf(
             "com.linecorp.LGWKTW",     // LINE 散步趣 (台灣版 Google Play)
-            "com.linecorp.LGWALK",     // LINE 散步趣 / LINE WALK 主套件名 (日版/國際版)
-            "jp.naver.line.android"    // 若從 LINE 主程式內嵌開啟時的備援識別
+            "com.linecorp.LGWALK"      // LINE 散步趣 / LINE WALK 主套件名 (日版/國際版)
         )
 
         fun isGamePackage(pkg: String?): Boolean {
@@ -160,6 +167,13 @@ class AppConfig(context: Context) {
         )
 
         val EXTERNAL_SOCIAL_APP_PACKAGES = setOf(
+            "jp.naver.line.android",
+            "com.linecorp.linelite",
+            "com.whatsapp",
+            "com.discord",
+            "org.telegram.messenger",
+            "com.samsung.android.messaging",
+            "com.google.android.apps.messaging",
             "com.facebook.orca",
             "com.facebook.lite",
             "com.facebook.mlite",
@@ -207,10 +221,6 @@ class AppConfig(context: Context) {
         val KNOWN_AD_PACKAGES = setOf(
             // Meta Audience Network
             "com.facebook.katana",             // Facebook App 廣告容器
-            "com.facebook.orca",               // Messenger 廣告容器
-            "com.facebook.lite",               // Facebook Lite 廣告容器
-            "com.facebook.mlite",              // Messenger Lite 廣告容器
-            "com.instagram.android",           // Instagram 廣告容器
             // Google Mobile Ads / AdMob
             "com.google.android.gms",          // Google Play 服務廣告 Activity (AdActivity)
             "com.google.android.as",           // Android 系統廣告服務
@@ -222,7 +232,6 @@ class AppConfig(context: Context) {
             "com.applovin",                    // AppLovin
             "com.applovin.sdk",                // AppLovin SDK
             // Chrome Custom Tabs 廣告容器
-            "com.android.chrome",              // Chrome Custom Tabs 廣告容器
             "androidx.browser.customtabs"      // Jetpack Custom Tabs 模組標識
         )
 
@@ -261,7 +270,6 @@ class AppConfig(context: Context) {
             val lower = pkg.lowercase()
             return lower.startsWith("com.facebook.ads") ||
                 lower.startsWith("com.facebook.katana") ||
-                lower.startsWith("com.facebook.orca") ||
                 lower.contains("audience_network") ||
                 lower.contains("admob") ||
                 lower.contains("google.android.gms") ||
@@ -279,6 +287,35 @@ class AppConfig(context: Context) {
                 lower.startsWith("com.bytedance.pangle") ||
                 lower.contains("inmobi") ||
                 lower.contains("customtabs")
+        }
+
+        /**
+         * 判斷目前前景套件是否允許派發手勢（點擊／滑動）：
+         * 預設嚴格只允許《LINE 散步趣》本體；僅在 allowAdOverlay = true 時額外放行合法廣告容器。
+         */
+        fun isGestureAllowedForPackage(pkg: String?, allowAdOverlay: Boolean): Boolean {
+            if (pkg.isNullOrBlank()) return false
+            if (isGamePackage(pkg)) return true
+            return allowAdOverlay && isAdPackage(pkg)
+        }
+
+        /**
+         * 判斷是否為通訊軟體、社交 App 或高敏感外部應用（一旦誤入嚴禁任何點擊，必須立即切回散步趣）。
+         */
+        fun isMessagingOrSensitiveExternalApp(pkg: String?): Boolean {
+            if (pkg.isNullOrBlank()) return false
+            if (pkg == "jp.naver.line.android" || pkg in EXTERNAL_SOCIAL_APP_PACKAGES || pkg == "com.facebook.katana") {
+                return true
+            }
+            val lower = pkg.lowercase()
+            return lower.contains("messaging") ||
+                lower.contains("whatsapp") ||
+                lower.contains("telegram") ||
+                lower.contains("discord") ||
+                lower.contains("dialer") ||
+                lower.contains("contacts") ||
+                lower.contains("wechat") ||
+                lower.contains("tencent.mm")
         }
 
         val LOCKSCREEN_OR_AOD_PACKAGES = setOf(

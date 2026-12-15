@@ -102,38 +102,42 @@ jobs:
       - name: Update Tag and Publish APK to GitHub Releases
         run: |
           git tag -f latest-apk
-          git tag -f v1.15.102
+          git tag -f v1.15.103
           git push -f origin latest-apk || true
-          git push -f origin v1.15.102 || true
+          git push -f origin v1.15.103 || true
 
       - name: Publish APK to GitHub Releases (latest-apk)
         uses: softprops/action-gh-release@v2
         with:
             tag_name: latest-apk
-            name: "散步趣助手 v1.15.102 (新增抽抽樂5張抽連續載入逾時15分鐘退避冷卻與Ad 2 of 2多段廣告看門狗自動延長15秒寬限 - Run #${{ github.run_number }})"
+            name: "散步趣助手 v1.15.103 (嚴格四層防誤點外部App、LINE本體與通知動態島硬閘門及跨輪5張抽退避冷卻修復 - Run #${{ github.run_number }})"
             body: |
-              **散步趣助手 v1.15.102 (Run #${{ github.run_number }}) - 新增抽抽樂5張抽連續載入逾時15分鐘退避冷卻與Ad 2 of 2多段廣告看門狗自動延長15秒寬限 (相容歷代版本 v1.15.101, v1.15.100, v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
-              1. **【抽抽樂 `5張抽一次` 連續載入逾時 15 分鐘退避冷卻】**：
-                 - 當 `5張抽一次` 連續 2 次觸發 18 秒廣告伺服器載入逾時，自動啟動 15 分鐘退避冷卻 (`FIVE_DRAW_TIMEOUT_COOLDOWN_MS`)，跨輪次略過無效等待；期間仍正常執行 `50張抽一次` 與 `免費抽`，若 `5張抽一次` 成功出獎則立即重置。
-              2. **【`Ad 2 of 2` 多段式廣告看門狗自動延長寬限】**：
-                 - `AdCloserHandler` 偵測到 `"Ad 2 of 2"`／`"第2則廣告"` 時立即調用 `onNextAdPodClicked()`，自動延長 15 秒 Watchdog 上限 (`65s -> 80s`) 並重置第一段點擊歷史。
-              3. **【測試與建置驗證】**：
-                 - 新增 `V1_15_102SimulationTest`（4 項測試），目標 Gradle 單元測試 24 類別 108 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 135 / versionName 1.15.102，完整保留歷代 APK 與發布紀錄）。
+              **散步趣助手 v1.15.103 (Run #${{ github.run_number }}) - 嚴格四層防誤點外部App、LINE本體與通知動態島硬閘門及跨輪5張抽退避冷卻修復 (相容歷代版本 v1.15.102, v1.15.101, v1.15.100, v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
+              1. **【徹底移除 `jp.naver.line.android` (LINE 本體) 白名單】**：
+                 - 從 `DEFAULT_GAME_PACKAGES`、既有偏好快取、`safeNavigateBack`、`NodeInspector` 與 `AdCloserHandler` 徹底移出 LINE 本體，並從 `AD_CLOSE_TEXT_KEYWORDS` 刪除裸字「退出」與「離開」；誤入 LINE／通訊／社群軟體時嚴禁點擊任何畫面，第 1 次即極速切回《LINE 散步趣》。
+              2. **【底層手勢五道硬閘門與通知／動態島即時視窗攔截】**：
+                 - `AutoAdAccessibilityService.performClick` 與 `performSwipe` 強制執行前景套件 Fail-Closed 檢查，永久封鎖頂部中央動態島與極頂部狀態列（即使 `allowTopSafeZone = true`），並透過 `windows` 層級比對攔截任何被 `com.android.systemui` 浮動通知橫幅、下拉通知列或 `com.jamworks.dynamicspot` 覆蓋的座標。
+              3. **【外部 App 零點擊防護與跨輪 5 張抽冷卻修復】**：
+                 - 從 `KNOWN_AD_PACKAGES` 移除獨立通訊與 Chrome App；`IN_GAME_SCAN` 不再誤切入廣告模式；`handleExternalAppGuard` 全面改為零點擊退出；`handleRoundCompletion()` 保留跨輪 5 張抽連續逾時 15 分鐘冷卻。
+              4. **【測試與建置驗證】**：
+                 - 新增 `V1_15_103SimulationTest`（5 項測試），目標 Gradle 單元測試 24 套件 107 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 136 / versionName 1.15.103，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false
 
-      - name: Publish Versioned APK to GitHub Releases (v1.15.102)
+      - name: Publish Versioned APK to GitHub Releases (v1.15.103)
         uses: softprops/action-gh-release@v2
         with:
-            tag_name: v1.15.102
-            name: "散步趣助手 v1.15.102 (新增抽抽樂5張抽連續載入逾時15分鐘退避冷卻與Ad 2 of 2多段廣告看門狗自動延長15秒寬限)"
+            tag_name: v1.15.103
+            name: "散步趣助手 v1.15.103 (嚴格四層防誤點外部App、LINE本體與通知動態島硬閘門及跨輪5張抽退避冷卻修復)"
             body: |
-              **散步趣助手 v1.15.102 (Run #${{ github.run_number }}) - 新增抽抽樂5張抽連續載入逾時15分鐘退避冷卻與Ad 2 of 2多段廣告看門狗自動延長15秒寬限**
-              1. **【抽抽樂 `5張抽一次` 連續載入逾時 15 分鐘退避冷卻】**：
-                 - 當 `5張抽一次` 連續 2 次觸發 18 秒廣告伺服器載入逾時，自動啟動 15 分鐘退避冷卻 (`FIVE_DRAW_TIMEOUT_COOLDOWN_MS`)，跨輪次略過無效等待；期間仍正常執行 `50張抽一次` 與 `免費抽`，若 `5張抽一次` 成功出獎則立即重置。
-              2. **【`Ad 2 of 2` 多段式廣告看門狗自動延長寬限】**：
-                 - `AdCloserHandler` 偵測到 `"Ad 2 of 2"`／`"第2則廣告"` 時立即調用 `onNextAdPodClicked()`，自動延長 15 秒 Watchdog 上限 (`65s -> 80s`) 並重置第一段點擊歷史。
-              3. **【測試與建置驗證】**：
-                 - 新增 `V1_15_102SimulationTest`（4 項測試），目標 Gradle 單元測試 24 類別 108 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 135 / versionName 1.15.102，完整保留歷代 APK 與發布紀錄）。
+              **散步趣助手 v1.15.103 (Run #${{ github.run_number }}) - 嚴格四層防誤點外部App、LINE本體與通知動態島硬閘門及跨輪5張抽退避冷卻修復**
+              1. **【徹底移除 `jp.naver.line.android` (LINE 本體) 白名單】**：
+                 - 從 `DEFAULT_GAME_PACKAGES`、既有偏好快取、`safeNavigateBack`、`NodeInspector` 與 `AdCloserHandler` 徹底移出 LINE 本體，並從 `AD_CLOSE_TEXT_KEYWORDS` 刪除裸字「退出」與「離開」；誤入 LINE／通訊／社群軟體時嚴禁點擊任何畫面，第 1 次即極速切回《LINE 散步趣》。
+              2. **【底層手勢五道硬閘門與通知／動態島即時視窗攔截】**：
+                 - `AutoAdAccessibilityService.performClick` 與 `performSwipe` 強制執行前景套件 Fail-Closed 檢查，永久封鎖頂部中央動態島與極頂部狀態列（即使 `allowTopSafeZone = true`），並透過 `windows` 層級比對攔截任何被 `com.android.systemui` 浮動通知橫幅、下拉通知列或 `com.jamworks.dynamicspot` 覆蓋的座標。
+              3. **【外部 App 零點擊防護與跨輪 5 張抽冷卻修復】**：
+                 - 從 `KNOWN_AD_PACKAGES` 移除獨立通訊與 Chrome App；`IN_GAME_SCAN` 不再誤切入廣告模式；`handleExternalAppGuard` 全面改為零點擊退出；`handleRoundCompletion()` 保留跨輪 5 張抽連續逾時 15 分鐘冷卻。
+              4. **【測試與建置驗證】**：
+                 - 新增 `V1_15_103SimulationTest`（5 項測試），目標 Gradle 單元測試 24 套件 107 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 136 / versionName 1.15.103，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false

@@ -627,7 +627,7 @@ class AdCloserHandler(
 
         val fgPkg = service.getForegroundPackageName()
         val isAd = fgPkg != null && AppConfig.isAdPackage(fgPkg)
-        val isGame = fgPkg != null && (AppConfig.isGamePackage(fgPkg) || fgPkg == "jp.naver.line.android")
+        val isGame = fgPkg != null && AppConfig.isGamePackage(fgPkg)
 
         // 0. 最優先檢查：僅限遊戲本體內跳出「無法載入廣告 / 請稍後再試。」錯誤彈窗時關閉（嚴禁於外部社群 App 誤觸發）
         if (isGame || fgPkg == null) {
@@ -651,7 +651,8 @@ class AdCloserHandler(
                 root = service.getSafeRootNode(),
                 keywords = listOf("關閉視訊", "關閉麥克風", "結束通話"),
                 screenWidth = sw,
-                screenHeight = sh
+                screenHeight = sh,
+                allowedPackagesOnly = false
             ) != null
         )
         if (isIncomingOrActiveCallScreen) {
@@ -785,6 +786,13 @@ class AdCloserHandler(
             return AdStepResult.RedirectRecovered("FacebookLandingPage")
         } else {
             socialLandingPageTicks = 0
+        }
+
+        // 1A-1. 強制外部套件零點擊防線：若前景既非遊戲本體亦非合法廣告容器，嚴禁任何點擊，立即切回《LINE 散步趣》！
+        if (fgPkg != null && !isGame && !isAd) {
+            hasAdActuallyShown = true
+            markRecentRedirect()
+            return AdStepResult.ForceBringGameToFront(elapsedSec, fgPkg, "NON_GAME_OR_AD_PKG_GUARD")
         }
 
 
@@ -2681,7 +2689,7 @@ class AdCloserHandler(
         if (fgPkg != null && AppConfig.isRedirectPackage(fgPkg)) {
             return false
         }
-        if (fgPkg != null && !AppConfig.isGamePackage(fgPkg) && fgPkg != "jp.naver.line.android") {
+        if (fgPkg != null && !AppConfig.isGamePackage(fgPkg)) {
             return false
         }
         if (ocrRecognizer.isLineWalkMainScreenVisible(screenBitmap, ocrItems, templateMatcher)) {

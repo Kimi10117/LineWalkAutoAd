@@ -241,6 +241,9 @@ class AutomationEngine private constructor(private val context: Context) {
     private var keepScreenWakeLock: PowerManager.WakeLock? = null
     internal var isKeepScreenWakeLockActive: Boolean = false
 
+    private var lastReportedGestureBlockReason: String = ""
+    private var lastNotificationShadeLogMs: Long = 0L
+
     // 廣告載入錯誤與無庫存計數守護
     internal var adLoadErrorCountPerTab: MutableMap<MainTab, Int> = mutableMapOf()
     internal var consecutiveNetworkErrorCount = 0
@@ -329,18 +332,14 @@ class AutomationEngine private constructor(private val context: Context) {
         }
 
         // 僅《LINE 散步趣》本體 (com.linecorp.LGWKTW, com.linecorp.LGWALK) 視為遊戲內；
-        // 若前景為已知第三方官方廣告服務容器 (Meta com.facebook.katana, Google com.google.android.gms 等)，
-        // 永遠視為合法廣告畫面，嚴禁判定為外部應用！
-        val isAd = AppConfig.isAdPackage(fgPkg)
-        val isTarget = AppConfig.isGamePackage(fgPkg) || isAd ||
-            (fgPkg in config.targetGamePackages && fgPkg != "jp.naver.line.android")
+        // 若處於廣告監控／觸發階段且前景為已知第三方官方廣告服務容器，才放行該廣告容器；
+        // 其餘任何外部 App（包含 jp.naver.line.android、未處於廣告階段的社群/瀏覽器等）一律嚴禁點擊並立即退出！
+        val isAllowedAd = isWatchingAd && AppConfig.isAdPackage(fgPkg)
+        val isTarget = AppConfig.isGamePackage(fgPkg) || isAllowedAd
         return if (!isTarget) {
-            val isSamsungOrPlay = fgPkg == "com.android.vending" ||
-                (fgPkg != null && (fgPkg.startsWith("com.samsung.android") || fgPkg.startsWith("com.sec.android")))
-            val action = if (hasAdGeometricX && !isSamsungOrPlay) GuardAction.CLICK_AD_CLOSE_X else GuardAction.SAFE_BACK_NAVIGATION
             GuardDecision(
                 isExternal = true,
-                recommendedAction = action,
+                recommendedAction = GuardAction.SAFE_BACK_NAVIGATION,
                 regularClicksAllowed = false
             )
         } else {
@@ -370,7 +369,10 @@ class AutomationEngine private constructor(private val context: Context) {
             backRejectCount = 0
             level3RecentsKillCount = 0
             selfFgAutoRecoverTotalCount = 0
+            accService.resetGestureBlockTelemetry()
         }
+        lastReportedGestureBlockReason = ""
+        lastNotificationShadeLogMs = 0L
         legitSkipRedirectPkg = null
         legitSkipRedirectStartMs = 0L
         lastLoggedBackRejectReason = null
@@ -410,8 +412,6 @@ class AutomationEngine private constructor(private val context: Context) {
         isLotteryCompleted = false
         resetLotterySessionState(resetCloseAttempts = true)
         lastLotteryDrawAction = null
-        consecutiveFiveDrawLoadTimeouts = 0
-        fiveDrawTimeoutCooldownUntilMs = 0L
         timeTask.hasTriedBonusBerryInCurrentStay = false
         isMissionCompleted = false
         missionOpenCycleCount = 0
@@ -503,6 +503,10 @@ class AutomationEngine private constructor(private val context: Context) {
         lastUserOpenedSettingsMs = 0L
         lastUserSettingsInteractionMs = 0L
         releaseKeepScreenWakeLock()
+        AutoAdAccessibilityService.instance.value?.let { svc ->
+            svc.allowAdContainerGestures = false
+            svc.allowRecentsSystemUiSwipe = false
+        }
         _uiStatus.value = _uiStatus.value.copy(
             isRunning = false,
             state = EngineState.IDLE,
@@ -645,6 +649,10 @@ class AutomationEngine private constructor(private val context: Context) {
 
     private fun pauseForLockscreenStandby(sourceLabel: String, reasonDetail: String = "") {
         releaseKeepScreenWakeLock()
+        AutoAdAccessibilityService.instance.value?.let { svc ->
+            svc.allowAdContainerGestures = false
+            svc.allowRecentsSystemUiSwipe = false
+        }
         externalAppTicks = 0
         nonGameScreenTicks = 0
         nonMainScreenIdleTicks = 0
@@ -669,6 +677,7 @@ class AutomationEngine private constructor(private val context: Context) {
         }
 
         var currentState = _uiStatus.value.state
+        service.allowAdContainerGestures = (currentState == EngineState.AD_WATCHING)
         val fgPkg = service.getForegroundPackageName()
         val isAodPkg = AppConfig.isLockscreenOrAodPackage(fgPkg)
         val isDeviceLocked = service.isDeviceLockedOrNonInteractive()
@@ -682,6 +691,16 @@ class AutomationEngine private constructor(private val context: Context) {
             return
         }
         refreshKeepScreenWakeLock()
+        val shadeReason = service.hasActiveNotificationShadeOrTopBanner()
+        if (!shadeReason.isNullOrBlank()) {
+            val nowShade = System.currentTimeMillis()
+            if (nowShade - lastNotificationShadeLogMs >= 8000L) {
+                lastNotificationShadeLogMs = nowShade
+                appendLog("[安全防護] 偵測到系統通知列開啟 ($shadeReason)，暫停點擊等待關閉...")
+            }
+            updateDetail("[安全] 系統通知列開啟中，暫停操作...", "[安全] 通知列開啟暫停中")
+            return
+        }
         if (AppConfig.isGamePackage(fgPkg)) {
             val nowGame = System.currentTimeMillis()
             lastGameForegroundTimeMs = nowGame
@@ -696,11 +715,10 @@ class AutomationEngine private constructor(private val context: Context) {
             }
         }
 
-        // 0. 第三方官方廣告容器優先處理 (Meta Audience Network com.facebook.katana, Google AdMob, Unity, AppLovin, Chrome Custom Tabs 等)：
-        // 當畫面處於任何合法廣告容器套件時，無條件判定為合法廣告播放，
-        // 絕對不可判定為「外部應用」而發送返回鍵提早退出！
-        // 若當前狀態尚未轉入 AD_WATCHING，立即無縫切換至 AD_WATCHING 並立即於本 Tick 執行廣告監控！
-        if (AppConfig.isAdPackage(fgPkg)) {
+        // 0. 第三方官方廣告容器處理：僅在實際處於 AD_WATCHING 或 TRIGGER_AD_POPUP 階段才視為合法廣告容器並授權廣告監控；
+        // 若在一般遊戲掃描 / 領獎階段意外進入任何第三方套件，嚴禁自動視為廣告點擊，交由外部防護安全拉回！
+        val isWatchingOrTriggerAd = currentState == EngineState.AD_WATCHING || currentState == EngineState.TRIGGER_AD_POPUP
+        if (isWatchingOrTriggerAd && AppConfig.isAdPackage(fgPkg)) {
             nonGameScreenTicks = 0
             if (currentState != EngineState.AD_WATCHING) {
                 appendLog("[廣告] 偵測到第三方廣告容器 ($fgPkg)，自動無縫切換至廣告監控模式")
@@ -713,11 +731,21 @@ class AutomationEngine private constructor(private val context: Context) {
                 currentState = EngineState.AD_WATCHING
             }
         } else if (AppConfig.isExternalSocialAppPackage(fgPkg)) {
-            // 0A. 嚴格攔截非廣告容器之外部社群應用程式（如誤跳轉至獨立 Instagram / Threads / Messenger）：
-            // 一旦跳出至外部社群 App，立即發送系統返回鍵退出並拉回《LINE 散步趣》！
+            // 0A. 嚴格攔截外部通訊／社群應用程式（如 LINE 本體、Instagram、Messenger 等）：
+            // 嚴禁任何畫面點擊！若為 LINE 本體或其他通訊／敏感軟體直接強制拉回《LINE 散步趣》。
             externalAppTicks++
             if (externalAppTicks == 1) {
                 externalRedirectOtherCount++
+            }
+            if (AppConfig.isMessagingOrSensitiveExternalApp(fgPkg)) {
+                appendLog("[安全防護] 偵測到外部通訊／社群應用 ($fgPkg)，嚴禁點擊任何畫面，立即強制切回《LINE 散步趣》！")
+                adCloserHandler.markRecentRedirect()
+                bringGameToFrontAndRestore(
+                    service,
+                    preserveWatchingState = false,
+                    restoreReason = "外部通訊／社群應用極速切回 ($fgPkg)"
+                )
+                return
             }
             appendLog("[防護] 偵測到跳轉外部社群應用 ($fgPkg)，立即發送返回鍵回到散步趣 (連續 ${externalAppTicks} 次)")
             adCloserHandler.markRecentRedirect()
@@ -742,7 +770,7 @@ class AutomationEngine private constructor(private val context: Context) {
 
         val guardDecision = evaluateForegroundPackage(
             fgPkg = fgPkg,
-            isWatchingAd = true
+            isWatchingAd = isWatchingOrTriggerAd
         )
 
         if (guardDecision.isExternal) {
@@ -842,6 +870,11 @@ class AutomationEngine private constructor(private val context: Context) {
             }
         } finally {
             screenBitmap.recycle()
+            val blockReasonNow = service.lastGestureBlockReason
+            if (!blockReasonNow.isNullOrBlank() && blockReasonNow != lastReportedGestureBlockReason) {
+                lastReportedGestureBlockReason = blockReasonNow
+                appendLog("[安全攔截] $blockReasonNow (累計=${service.gestureBlockCount})")
+            }
         }
     }
 
@@ -985,6 +1018,14 @@ class AutomationEngine private constructor(private val context: Context) {
             overlaySafeDetail = "[外部保護] 非散步趣App ($safePkgLabel)"
         )
 
+        // 高敏感外部通訊／社群／社交應用程式（含 LINE 本體、Messenger、Instagram、WhatsApp 等）：
+        // 嚴禁點擊任何畫面，第 1 次偵測即強制拉回《LINE 散步趣》！
+        if (AppConfig.isMessagingOrSensitiveExternalApp(externalPkg)) {
+            appendLog("[安全防護] 偵測到外部通訊／社群應用 ($externalPkg)，嚴禁點擊任何畫面，立即強制切回《LINE 散步趣》！")
+            bringGameToFrontAndRestore(service, preserveWatchingState = false, restoreReason = "外部通訊／社群應用極速切回 ($externalPkg)")
+            return
+        }
+
         // 外部工具與瀏覽器極速復原：連續 2 個 tick (約 2.5 秒) 前景仍為三星瀏覽器/Chrome/Play 商店，立即強制喚醒散步趣拉回前景！
         if (externalAppTicks >= 2 && isBrowserOrStore) {
             appendLog("[防護] 停留外部瀏覽器/商店 ($externalPkg) 達 2 次 tick，立即強制喚醒散步趣拉回前景！")
@@ -997,86 +1038,18 @@ class AutomationEngine private constructor(private val context: Context) {
             return
         }
 
-        // 逾時復原：連續外部應用超過 3 個 tick (約 4 秒)，強制將散步趣喚醒拉回前景！
-        if (externalAppTicks >= 3) {
-            appendLog("[防護] 停留外部應用達 3 次 tick 逾時，嘗試強制喚醒散步趣拉回前景！")
+        // 逾時復原：連續外部應用超過 2 個 tick，強制將散步趣喚醒拉回前景！
+        if (externalAppTicks >= 2) {
+            appendLog("[防護] 停留外部應用達 $externalAppTicks 次 tick 逾時，嘗試強制喚醒散步趣拉回前景！")
             appendLog(buildPhoneStateSnapshot("EXTERNAL_APP_TIMEOUT($externalPkg)", service))
             bringGameToFrontAndRestore(service, preserveWatchingState = true, restoreReason = "外部應用逾時強制拉回 ($externalPkg)")
             return
         }
 
-        // 外部工具與商店嚴格保護：若前景為 Google Play 或 Samsung 邊緣工具/截圖/瀏覽器，嚴禁幾何 X 盲點，直接發送安全返回鍵退出！
-        val isSamsungOrPlay = externalPkg == "com.android.vending" ||
-            externalPkg.startsWith("com.samsung.android") ||
-            externalPkg.startsWith("com.sec.android") ||
-            externalPkg == "com.android.chrome"
-        if (isSamsungOrPlay) {
-            appendLog("[防護] 前景為系統工具/應用商店/瀏覽器 ($externalPkg)，直接發送安全返回鍵退出")
-            if (!service.safeNavigateBack(minIntervalMs = 800L)) {
-                recordBackRejectIfAny(service, "ExternalStoreOrSystem($externalPkg)")
-            }
-            return
-        }
-
-        // 擷取畫面檢查是否有廣告 (X) 關閉鈕
-        val screenBitmap = service.captureScreenBitmap()
-        if (screenBitmap != null) {
-            try {
-                val sw = screenBitmap.width
-                val sh = screenBitmap.height
-
-                // 行為 1: 檢查無障礙節點樹是否有名確廣告關閉節點
-                val rootNode = service.getSafeRootNode()
-                val closeNode = nodeInspector.findAdCloseNode(rootNode, sw, sh, isFullScreenAd = true)
-                if (closeNode != null) {
-                    appendLog("[防護] 外部畫面偵測到廣告關閉按鈕 (${closeNode.label})，安全點擊關閉")
-                    FloatingOverlayService.clickWithOverlayPassthrough(closeNode.bounds) {
-                        service.clickRect(closeNode.bounds)
-                    }
-                    if (_uiStatus.value.state != EngineState.AD_WATCHING) {
-                        adCloserHandler.onEnterAdMode(preserveRedirectState = true)
-                        transitionTo(EngineState.AD_WATCHING, "外部廣告點擊關閉，監控廣告中...", "[廣告] 廣告監控中...")
-                    }
-                    return
-                }
-
-                // 行為 2: 檢查角落幾何 X 關閉鈕 (排除頂部安全禁區 y < sh * 0.08f)
-                val geoMatch = templateMatcher.detectCornerGeometricX(
-                    screenBitmap = screenBitmap,
-                    blacklistedCoord = { x, y ->
-                        FloatingOverlayService.isInsideOverlay(x, y) ||
-                        y < screenBitmap.height * 0.08f
-                    },
-                    isRelaxed = false,
-                    includeLeftZone = true
-                )
-                if (geoMatch != null) {
-                    appendLog("[防護] 外部畫面偵測到幾何廣告關閉鈕 (${geoMatch.label})，安全點擊關閉")
-                    FloatingOverlayService.clickWithOverlayPassthrough(geoMatch.bounds) {
-                        service.clickRect(geoMatch.bounds)
-                    }
-                    if (_uiStatus.value.state != EngineState.AD_WATCHING) {
-                        adCloserHandler.onEnterAdMode(preserveRedirectState = true)
-                        transitionTo(EngineState.AD_WATCHING, "外部廣告點擊關閉，監控廣告中...", "[廣告] 廣告監控中...")
-                    }
-                    return
-                }
-            } finally {
-                screenBitmap.recycle()
-            }
-        }
-
-        // 行為 3: 若無廣告關閉鈕，發送安全返回鍵退出外部應用
-        appendLog("[防護] 前景非散步趣 ($externalPkg) 且無廣告關閉鈕，發送安全返回鍵退出外部 App")
+        // 全域零點擊保護：任何外部 App 一律嚴禁點擊節點或幾何 X，直接發送安全返回鍵退出！
+        appendLog("[防護] 前景非散步趣 ($externalPkg)，嚴格禁止外部點擊並發送安全返回鍵退出")
         if (!service.safeNavigateBack(minIntervalMs = 800L)) {
-            recordBackRejectIfAny(service, "ExternalAppFallback($externalPkg)")
-        }
-        if (AppConfig.isRedirectPackage(fgPkg)) {
-            adCloserHandler.markRecentRedirect()
-            if (_uiStatus.value.state != EngineState.AD_WATCHING) {
-                adCloserHandler.onEnterAdMode(preserveRedirectState = true)
-                transitionTo(EngineState.AD_WATCHING, "已關閉外部套件，監控廣告中...", "[廣告] 廣告監控中...")
-            }
+            recordBackRejectIfAny(service, "ExternalAppNoClickReturn($externalPkg)")
         }
     }
 
@@ -1952,13 +1925,7 @@ class AutomationEngine private constructor(private val context: Context) {
         )
 
         val fgPkgNow = service.getForegroundPackageName()
-        if (fgPkgNow != null && (
-                fgPkgNow == "com.sec.android.app.launcher" ||
-                fgPkgNow.contains("launcher", ignoreCase = true) ||
-                AppConfig.isRedirectPackage(fgPkgNow) ||
-                AppConfig.isExternalSocialAppPackage(fgPkgNow)
-            )
-        ) {
+        if (fgPkgNow != null && !AppConfig.isGamePackage(fgPkgNow) && !AppConfig.isPassiveOverlayUtilityPackage(fgPkgNow)) {
             handleExternalAppGuard(service, fgPkgNow)
             return
         }
@@ -3344,8 +3311,6 @@ class AutomationEngine private constructor(private val context: Context) {
         isLotteryCompleted = false
         resetLotterySessionState(resetCloseAttempts = true)
         lastLotteryDrawAction = null
-        consecutiveFiveDrawLoadTimeouts = 0
-        fiveDrawTimeoutCooldownUntilMs = 0L
         timeTask.hasTriedBonusBerryInCurrentStay = false
         isMissionCompleted = false
         checkedMissionTabs.clear()
@@ -3967,13 +3932,18 @@ class AutomationEngine private constructor(private val context: Context) {
 
         level3RecentsKillCount++
         appendLog("[計時強退] 已於多工畫面鎖定《LINE 散步趣》任務卡片 (x=$cardCx, 來源=$matchSource, 卡片=$cardsSummary)，向上滑除強制結束頑固廣告並冷啟動！")
-        service.performSwipe(
-            startX = cardCx.toFloat(),
-            startY = sh * 0.66f,
-            endX = cardCx.toFloat(),
-            endY = sh * 0.08f,
-            durationMs = 220L
-        )
+        try {
+            service.allowRecentsSystemUiSwipe = true
+            service.performSwipe(
+                startX = cardCx.toFloat(),
+                startY = sh * 0.66f,
+                endX = cardCx.toFloat(),
+                endY = sh * 0.08f,
+                durationMs = 220L
+            )
+        } finally {
+            service.allowRecentsSystemUiSwipe = false
+        }
         delay(750)
         service.pressHome()
         delay(450)
@@ -4590,6 +4560,7 @@ class AutomationEngine private constructor(private val context: Context) {
             resetClickCircuitBreaker()
             AutoAdAccessibilityService.instance.value?.clearBackRejectReason()
         }
+        AutoAdAccessibilityService.instance.value?.allowAdContainerGestures = (newState == EngineState.AD_WATCHING)
 
         _uiStatus.value = _uiStatus.value.copy(
             state = newState,
@@ -4881,7 +4852,8 @@ class AutomationEngine private constructor(private val context: Context) {
         sb.append("系統版本：$osVersion\n")
         sb.append("螢幕規格：${sw}x${sh} (比例 $aspectRatioStr, ${dpi}dpi), 導覽列=$navBarMode, 有效邊界=[${vp.effectiveLeftX}..${vp.effectiveRightX}, ${vp.effectiveTopY}..${vp.effectiveBottomY}]\n")
         sb.append("核心設定：計時器=${config.maxAdWaitSeconds}s, 掃描間隔=${config.loopIntervalMs}ms, 無廣告一般領取=$claimNormalText, 啟用任務=[$enabledTasksText]\n")
-        sb.append("工作階段摘要：輪次=${ui.currentRound}, 觸發=${ui.tasksTriggeredCount}, 廣告完成=${ui.adsCompletedCount}, 逾時強退=${timeoutForceEscapeCount}, 外部跳轉=(Play=${externalRedirectPlayCount}, 瀏覽器=${externalRedirectBrowserCount}, 其他=${externalRedirectOtherCount}), 返回遭拒=${backRejectCount}, Level3多工滑除=${level3RecentsKillCount}, 助手頁自動拉回=${selfFgAutoRecoverTotalCount}\n")
+        val gestureBlockTotal = AutoAdAccessibilityService.instance.value?.gestureBlockCount ?: 0
+        sb.append("工作階段摘要：輪次=${ui.currentRound}, 觸發=${ui.tasksTriggeredCount}, 廣告完成=${ui.adsCompletedCount}, 逾時強退=${timeoutForceEscapeCount}, 外部跳轉=(Play=${externalRedirectPlayCount}, 瀏覽器=${externalRedirectBrowserCount}, 其他=${externalRedirectOtherCount}), 返回遭拒=${backRejectCount}, Level3多工滑除=${level3RecentsKillCount}, 助手頁自動拉回=${selfFgAutoRecoverTotalCount}, 手勢攔截=${gestureBlockTotal}\n")
         sb.append("啟動時間：$startTimeStr\n")
         sb.append("匯出時間：$exportTimeStr\n")
         if (isTruncated) {

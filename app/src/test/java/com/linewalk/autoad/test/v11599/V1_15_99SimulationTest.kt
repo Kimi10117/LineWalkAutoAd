@@ -22,6 +22,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -456,8 +457,9 @@ class V1_15_99SimulationTest {
         try {
             engine.clearFullLogs()
             engine.handleExternalAppGuard(extSvc, "com.cathaypacific.mobile")
-            coVerify(exactly = 1) { extSvc.clickRect(match { it.centerX() < sw * 0.25f && it.centerY() < sh * 0.20f }, any(), any()) }
-            assertTrue("日誌應記錄偵測並點擊外部畫面幾何關閉鈕", engine.getFullLogsFormatted().contains("外部畫面偵測到幾何廣告關閉鈕"))
+            coVerify(exactly = 0) { extSvc.clickRect(any(), any(), any()) }
+            verify(atLeast = 1) { extSvc.safeNavigateBack(any(), any(), any()) }
+            assertTrue("日誌應記錄嚴禁外部點擊並改發送安全返回鍵", engine.getFullLogsFormatted().contains("嚴格禁止外部點擊"))
         } finally {
             svcFlow.value = origSvc
             engine.stop("測試清理")

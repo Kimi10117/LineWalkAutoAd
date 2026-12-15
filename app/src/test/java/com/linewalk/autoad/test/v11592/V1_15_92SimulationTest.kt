@@ -80,8 +80,9 @@ class V1_15_92SimulationTest {
         val sh = 2640
         val bmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(24, 24, 24)) }
 
-        // 1. NodeInspector 於 isFullScreenAd=false 時必須排除 LINE Mini-App 宿主空 close_button_container
-        val containerCloseNode = mockk<AccessibilityNodeInfo>(relaxed = true) {
+        // 1. NodeInspector 必須全面封鎖 LINE 主程式 (jp.naver.line.android) 節點；
+        //    於 isFullScreenAd=false 時亦必須排除遊戲內空 close_button_container
+        val lineAppCloseNode = mockk<AccessibilityNodeInfo>(relaxed = true) {
             every { isVisibleToUser } returns true
             every { packageName } returns "jp.naver.line.android"
             every { viewIdResourceName } returns "jp.naver.line.android:id/close_button_container"
@@ -92,14 +93,33 @@ class V1_15_92SimulationTest {
                 firstArg<Rect>().set(960, 120, 1040, 200)
             }
         }
+        val gameContainerCloseNode = mockk<AccessibilityNodeInfo>(relaxed = true) {
+            every { isVisibleToUser } returns true
+            every { packageName } returns "com.linecorp.LGWKTW"
+            every { viewIdResourceName } returns "com.linecorp.LGWKTW:id/close_button_container"
+            every { text } returns ""
+            every { contentDescription } returns ""
+            every { childCount } returns 0
+            every { getBoundsInScreen(any()) } answers {
+                firstArg<Rect>().set(960, 120, 1040, 200)
+            }
+        }
         val inspector = NodeInspector()
         assertNull(
+            "LINE 本體 jp.naver.line.android 在任何模式下都必須回傳 null",
+            inspector.findAdCloseNode(lineAppCloseNode, sw, sh, isFullScreenAd = false)
+        )
+        assertNull(
+            "LINE 本體 jp.naver.line.android 在全螢幕模式下亦嚴禁匹配任何關閉節點",
+            inspector.findAdCloseNode(lineAppCloseNode, sw, sh, isFullScreenAd = true)
+        )
+        assertNull(
             "IN_GAME_SCAN (isFullScreenAd=false) 不可誤點無字/無 desc 的 close_button_container",
-            inspector.findAdCloseNode(containerCloseNode, sw, sh, isFullScreenAd = false)
+            inspector.findAdCloseNode(gameContainerCloseNode, sw, sh, isFullScreenAd = false)
         )
         assertNotNull(
-            "全螢幕廣告階段 (isFullScreenAd=true) 仍保留 close_button_container 備援",
-            inspector.findAdCloseNode(containerCloseNode, sw, sh, isFullScreenAd = true)
+            "遊戲內全螢幕廣告階段 (isFullScreenAd=true) 仍保留 close_button_container 備援",
+            inspector.findAdCloseNode(gameContainerCloseNode, sw, sh, isFullScreenAd = true)
         )
 
         // 2. OcrRecognizer.findCornerAsciiCloseButton 必須匹配半括號圓框 "(X"@7%,11%

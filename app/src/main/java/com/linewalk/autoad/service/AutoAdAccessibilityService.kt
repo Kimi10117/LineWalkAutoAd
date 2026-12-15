@@ -42,6 +42,31 @@ class AutoAdAccessibilityService : AccessibilityService() {
     var lastBackRejectReason: String = ""
         private set
 
+    @Volatile
+    var allowAdContainerGestures: Boolean = false
+
+    @Volatile
+    var allowRecentsSystemUiSwipe: Boolean = false
+
+    @Volatile
+    var lastGestureBlockReason: String = ""
+        private set
+
+    @Volatile
+    var gestureBlockCount: Int = 0
+        private set
+
+    fun resetGestureBlockTelemetry() {
+        gestureBlockCount = 0
+        lastGestureBlockReason = ""
+    }
+
+    private fun recordGestureBlock(reason: String) {
+        gestureBlockCount++
+        lastGestureBlockReason = reason
+        Log.w(TAG, "[安全攔截] $reason")
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         _instance.value = this
@@ -255,6 +280,122 @@ class AutoAdAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * 檢查目前是否存在展開中的系統通知列（Shade），若存在則應暫停所有自動操作等待使用者收合。
+     */
+    fun hasActiveNotificationShadeOrTopBanner(): String? {
+        val maxW = if (lastCapturedWidth > 0) lastCapturedWidth else resources.displayMetrics.widthPixels
+        val maxH = if (lastCapturedHeight > 0) lastCapturedHeight else resources.displayMetrics.heightPixels
+        if (maxW <= 0 || maxH <= 0) return null
+        val allWindows = try {
+            windows.orEmpty()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val bounds = Rect()
+        for (win in allWindows) {
+            val winPkg = try {
+                win.root?.packageName?.toString()
+            } catch (_: Throwable) {
+                null
+            }
+            if (winPkg == "com.android.systemui") {
+                try {
+                    win.getBoundsInScreen(bounds)
+                } catch (_: Throwable) {
+                    continue
+                }
+                if (!bounds.isEmpty && bounds.height() > maxH * 0.25f && bounds.width() > maxW * 0.50f) {
+                    return "SYSTEMUI_SHADE_OPEN"
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * 檢查指定螢幕座標 (targetX, targetY) 是否被任何非遊戲／非授權廣告容器視窗遮擋
+     * （例如系統下拉通知列、Heads-Up 通知橫幅、DynamicSpot 動態島展開卡片或外部懸浮窗）。
+     */
+    internal fun findOccludingWindowAt(targetX: Float, targetY: Float, maxW: Int, maxH: Int): String? {
+        if (maxW <= 0 || maxH <= 0) return null
+        val allWindows = try {
+            windows.orEmpty()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        if (allWindows.isEmpty()) return null
+
+        val selfPkg = getSelfPackageName()
+        val statusBarSafeHeight = com.linewalk.autoad.vision.ScreenViewportCalibrator.getStatusBarSafeHeight(maxW, maxH)
+        var targetAppLayer = -1
+        for (win in allWindows) {
+            val winPkg = try {
+                win.root?.packageName?.toString()
+            } catch (_: Throwable) {
+                null
+            }
+            if (!winPkg.isNullOrBlank() &&
+                win.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                AppConfig.isGestureAllowedForPackage(winPkg, allowAdContainerGestures)
+            ) {
+                if (win.layer > targetAppLayer) {
+                    targetAppLayer = win.layer
+                }
+            }
+        }
+
+        val bounds = Rect()
+        for (win in allWindows) {
+            val winPkg = try {
+                win.root?.packageName?.toString()
+            } catch (_: Throwable) {
+                null
+            }
+            // 本助手自身僅略過懸浮控制窗 (非 TYPE_APPLICATION)；MainActivity 本身絕不可略過
+            if (selfPkg != null && winPkg == selfPkg && win.type != AccessibilityWindowInfo.TYPE_APPLICATION) {
+                continue
+            }
+            try {
+                win.getBoundsInScreen(bounds)
+            } catch (_: Throwable) {
+                continue
+            }
+            if (bounds.isEmpty) continue
+
+            if (winPkg == "com.android.systemui" && bounds.height() > maxH * 0.25f && bounds.width() > maxW * 0.50f) {
+                return "SYSTEMUI_SHADE_OPEN"
+            }
+
+            val isAllowedWin = !winPkg.isNullOrBlank() &&
+                AppConfig.isGestureAllowedForPackage(winPkg, allowAdContainerGestures) &&
+                win.type == AccessibilityWindowInfo.TYPE_APPLICATION
+
+            if (!isAllowedWin && (win.type != AccessibilityWindowInfo.TYPE_APPLICATION || targetAppLayer < 0 || win.layer >= targetAppLayer)) {
+                val isOverlayOrSystem = winPkg == "com.android.systemui" ||
+                    AppConfig.isPassiveOverlayUtilityPackage(winPkg) ||
+                    win.type != AccessibilityWindowInfo.TYPE_APPLICATION
+                val pad = if (isOverlayOrSystem) 24 else 12
+                val padded = Rect(bounds.left - pad, bounds.top - pad, bounds.right + pad, bounds.bottom + pad)
+                if (padded.contains(targetX.toInt(), targetY.toInt())) {
+                    return "WINDOW_OCCLUDED(${winPkg ?: "type=${win.type}"},bounds=$bounds)"
+                }
+
+                val isDynamicSpotWin = winPkg == "com.jamworks.dynamicspot" ||
+                    (winPkg?.lowercase()?.contains("dynamicspot") == true)
+                val isTopHeadsUpSystemUi = winPkg == "com.android.systemui" &&
+                    bounds.top < maxH * 0.20f &&
+                    bounds.height() > statusBarSafeHeight
+                if ((isDynamicSpotWin || isTopHeadsUpSystemUi) &&
+                    targetY < maxOf(bounds.bottom + 32, (maxH * 0.16f).toInt())
+                ) {
+                    return "TOP_BANNER_OR_DYNAMIC_ISLAND($winPkg,bottom=${bounds.bottom})"
+                }
+            }
+        }
+        return null
+    }
+
+    /**
      * 點擊目標矩形區域中心，並自動加入隨機偏移與隨機按壓時長 (65ms ~ 135ms)。
      */
     suspend fun clickRect(rect: Rect, maxJitterPx: Int = 6, allowTopSafeZone: Boolean = false): Boolean {
@@ -271,7 +412,7 @@ class AutoAdAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * 在螢幕指定座標派發擬真點擊手勢。
+     * 在螢幕指定座標派發擬真點擊手勢（內建 5 道不可繞過硬閘門）。
      */
     suspend fun performClick(
         x: Float,
@@ -280,11 +421,27 @@ class AutoAdAccessibilityService : AccessibilityService() {
         allowTopSafeZone: Boolean = false
     ): Boolean =
         suspendCancellableCoroutine { cont ->
+            // 閘門 1：本助手主設定頁位於前景
             if (isOwnMainActivityForeground()) {
+                recordGestureBlock("OWN_MAIN_ACTIVITY")
                 Log.w(TAG, "[防護] 前景為《散步趣助手》主設定畫面，拒絕派發自動點擊 ($x, $y)！")
                 if (cont.isActive) cont.resume(false)
                 return@suspendCancellableCoroutine
             }
+            // 閘門 2：裝置鎖屏／非互動狀態
+            if (isDeviceLockedOrNonInteractive()) {
+                recordGestureBlock("DEVICE_LOCKED")
+                if (cont.isActive) cont.resume(false)
+                return@suspendCancellableCoroutine
+            }
+            // 閘門 3：即時前景套件白名單（Fail-Closed）
+            val fgPkg = getForegroundPackageName()
+            if (!AppConfig.isGestureAllowedForPackage(fgPkg, allowAdContainerGestures)) {
+                recordGestureBlock("NON_GAME_FG_PKG(${fgPkg ?: "null"},adMode=$allowAdContainerGestures)")
+                if (cont.isActive) cont.resume(false)
+                return@suspendCancellableCoroutine
+            }
+
             val maxW = if (lastCapturedWidth > 0) lastCapturedWidth else resources.displayMetrics.widthPixels
             val maxH = if (lastCapturedHeight > 0) lastCapturedHeight else resources.displayMetrics.heightPixels
             val offsetX = if (jitterPx > 0) Random.nextInt(-jitterPx, jitterPx + 1) else 0
@@ -292,12 +449,28 @@ class AutoAdAccessibilityService : AccessibilityService() {
             val targetX = (x + offsetX).coerceIn(5f, (maxW - 5).toFloat())
             val targetY = (y + offsetY).coerceIn(5f, (maxH - 5).toFloat())
 
-            // R1: 頂部通知與即時動態安全禁區 (嚴格保護螢幕中央 x in 18%..82% 與 y < 8% 的通知/動態島區域，放行兩側角落廣告關閉/略過鈕)
-            val isCenterNotificationIslandZone = targetX in (maxW * 0.18f)..(maxW * 0.82f) && targetY < maxH * 0.08f
+            // 閘門 4：永久不可繞過之頂部中央動態島／通知橫幅與極頂部狀態列禁區（即使 allowTopSafeZone = true 仍強制封鎖）
+            val isCenterNotificationIslandZone = targetX in (maxW * 0.18f)..(maxW * 0.82f) && targetY < maxH * 0.085f
             val statusBarSafeHeight = com.linewalk.autoad.vision.ScreenViewportCalibrator.getStatusBarSafeHeight(maxW, maxH)
-            val isTopStatusBarEdge = targetY < statusBarSafeHeight.toFloat()
-            if (!allowTopSafeZone && (isCenterNotificationIslandZone || isTopStatusBarEdge)) {
-                Log.w(TAG, "[防護禁區] 攔截危險頂部中央通知/即時動態點擊 (targetX=$targetX, targetY=$targetY, safeH=$statusBarSafeHeight)，已拒絕派發手勢！")
+            val hardStatusBarCeiling = (statusBarSafeHeight * 0.85f).coerceAtLeast(maxH * 0.028f)
+            val isHardTopEdge = targetY < hardStatusBarCeiling
+            if (isCenterNotificationIslandZone || isHardTopEdge) {
+                recordGestureBlock("HARD_DYNAMIC_ISLAND_OR_STATUS_BAR(x=${targetX.toInt()},y=${targetY.toInt()})")
+                Log.w(TAG, "[防護禁區] 永久攔截頂部中央動態島／極頂部狀態列點擊 (targetX=$targetX, targetY=$targetY, ceiling=$hardStatusBarCeiling)")
+                if (cont.isActive) cont.resume(false)
+                return@suspendCancellableCoroutine
+            }
+            if (!allowTopSafeZone && targetY < statusBarSafeHeight.toFloat()) {
+                recordGestureBlock("TOP_SAFE_ZONE(y=${targetY.toInt()}<$statusBarSafeHeight)")
+                Log.w(TAG, "[防護禁區] 攔截頂部安全區點擊 (targetX=$targetX, targetY=$targetY, safeH=$statusBarSafeHeight)，已拒絕派發手勢！")
+                if (cont.isActive) cont.resume(false)
+                return@suspendCancellableCoroutine
+            }
+
+            // 閘門 5：即時無障礙視窗層級遮擋檢查（防通知橫幅、DynamicSpot、下拉通知列與外部懸浮窗）
+            val occludeReason = findOccludingWindowAt(targetX, targetY, maxW, maxH)
+            if (occludeReason != null) {
+                recordGestureBlock(occludeReason)
                 if (cont.isActive) cont.resume(false)
                 return@suspendCancellableCoroutine
             }
@@ -332,7 +505,7 @@ class AutoAdAccessibilityService : AccessibilityService() {
         }
 
     /**
-     * 在螢幕上派發平滑滑動手勢 (例如在好友排行榜向下滾動清單)。
+     * 在螢幕上派發平滑滑動手勢 (例如在好友排行榜向下滾動清單)，內建前置安全與防誤拉通知列閘門。
      */
     suspend fun performSwipe(
         startX: Float,
@@ -342,10 +515,52 @@ class AutoAdAccessibilityService : AccessibilityService() {
         durationMs: Long = 320L
     ): Boolean = suspendCancellableCoroutine { cont ->
         if (isOwnMainActivityForeground()) {
+            recordGestureBlock("OWN_MAIN_ACTIVITY")
             Log.w(TAG, "[防護] 前景為《散步趣助手》主設定畫面，拒絕派發滑動手勢！")
             if (cont.isActive) cont.resume(false)
             return@suspendCancellableCoroutine
         }
+        if (isDeviceLockedOrNonInteractive()) {
+            recordGestureBlock("DEVICE_LOCKED")
+            if (cont.isActive) cont.resume(false)
+            return@suspendCancellableCoroutine
+        }
+        val fgPkg = getForegroundPackageName()
+        val isRecentsWhitelist = allowRecentsSystemUiSwipe && fgPkg != null && (
+            fgPkg.contains("launcher", ignoreCase = true) ||
+                fgPkg.contains("systemui", ignoreCase = true) ||
+                fgPkg.contains("recents", ignoreCase = true)
+            )
+        if (!isRecentsWhitelist && !AppConfig.isGestureAllowedForPackage(fgPkg, allowAdContainerGestures)) {
+            recordGestureBlock("NON_GAME_FG_PKG_SWIPE(${fgPkg ?: "null"},adMode=$allowAdContainerGestures)")
+            if (cont.isActive) cont.resume(false)
+            return@suspendCancellableCoroutine
+        }
+
+        val maxW = if (lastCapturedWidth > 0) lastCapturedWidth else resources.displayMetrics.widthPixels
+        val maxH = if (lastCapturedHeight > 0) lastCapturedHeight else resources.displayMetrics.heightPixels
+        if (!allowRecentsSystemUiSwipe) {
+            val statusBarSafeHeight = com.linewalk.autoad.vision.ScreenViewportCalibrator.getStatusBarSafeHeight(maxW, maxH)
+            val isCenterNotificationIslandZone = startX in (maxW * 0.18f)..(maxW * 0.82f) && startY < maxH * 0.085f
+            if (startY < statusBarSafeHeight.toFloat() || isCenterNotificationIslandZone) {
+                recordGestureBlock("SWIPE_TOP_SAFE_ZONE(x=${startX.toInt()},y=${startY.toInt()})")
+                if (cont.isActive) cont.resume(false)
+                return@suspendCancellableCoroutine
+            }
+            val startOcclude = findOccludingWindowAt(startX, startY, maxW, maxH)
+            if (startOcclude != null) {
+                recordGestureBlock(startOcclude)
+                if (cont.isActive) cont.resume(false)
+                return@suspendCancellableCoroutine
+            }
+            val endOcclude = findOccludingWindowAt(endX, endY, maxW, maxH)
+            if (endOcclude != null) {
+                recordGestureBlock(endOcclude)
+                if (cont.isActive) cont.resume(false)
+                return@suspendCancellableCoroutine
+            }
+        }
+
         val path = Path().apply {
             moveTo(startX, startY)
             lineTo(endX, endY)
@@ -404,10 +619,9 @@ class AutoAdAccessibilityService : AccessibilityService() {
             Log.w(TAG, "[計時強退] 廣告等待逾時突破容器防護，準備對第三方廣告容器 ($fgLabel) 強制派發系統返回鍵")
         }
 
-        // 2. 遊戲本體選單防護：非 allowInGame 時嚴禁發送返回鍵
+        // 2. 遊戲本體選單防護：非 allowInGame 時嚴禁發送返回鍵（嚴格排除 jp.naver.line.android）
         if (!allowInGame && (
             com.linewalk.autoad.config.AppConfig.isGamePackage(fg) ||
-            fg == "jp.naver.line.android" ||
             fg == "com.linecorp.LGWALK" ||
             fg == "com.linecorp.LGWKTW"
         )) {
