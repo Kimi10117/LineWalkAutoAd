@@ -1,13 +1,53 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
+- 版本名稱：v1.15.106
+- 版本代碼：versionCode 139, versionName "1.15.106"
+- 發布類型：正式版本 (Release)
+
+---
+
+## 概述
+本版本依據 `samsung SM-F731N` 實機 `v1.15.105` 診斷日誌（`2026-12-18 09:42:37`–`10:03:07`）進行分析與修復，徹底解決「非試玩影片／Shopee 電商廣告遭誤滑觸發外部跳轉」、「系統桌面短暫過場與滑動誤跳導致真實關閉節點（`closebtnimg`）遭單次拉黑並誤計 `[計時強退]`」以及「抽抽樂中獎結果彈窗第 2–3 次關閉漂移誤觸背景 `X`」三大問題：
+
+> 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
+
+---
+
+## 主要更新內容
+
+### 1. 非試玩影片與電商廣告禁用喚醒盲滑（防誤開 `com.shopee.tw`）
+- **`AdCloserHandler`（Step 8B）**：
+  - 於 `hasStoreOrEndCardMarkers` 補入 `Shopee`、`蝦皮`、`蝦幣`、`免運`、`商城`、`購物` 等電商標記，並移除寬鬆的 `shouldMidAdRevealSwipe` 備援盲滑，僅於明確具備試玩互動關鍵字且非商店／電商／進度條廣告時才允許執行 `SwipedToReveal`，避免廣告結束前誤觸深層連結跳轉外部電商 App。
+
+### 2. 高信心關閉節點防單次誤拉黑與系統桌面過場隔離
+- **`AdCloserHandler`（Step 1A-1 / `markRecentRedirect`）**：
+  - Step 1A-1 偵測前景暫時切換至系統桌面（`launcher`）時，直接拉回遊戲，不再呼叫 `markRecentRedirect()` 將剛點擊的真實關閉節點反推納入黑名單。
+  - `markRecentRedirect()` 將 `recentlySwipedReveal` 歸因保護期放寬至 `<= 4,500ms`，並把 `isHighConfidenceAdTarget(lastClickedAdLabel)` 與預期略過標籤一併納入保護（需達 `nearbyRedirects >= 2` 才永久拉黑），防止 `closebtnimg`／`Close` 等高信心節點被一擊誤封。
+- **`AutomationEngine`（`ForceBringGameToFront`）**：
+  - 獨立處理 `res.reason == "NON_GAME_OR_AD_PKG_GUARD"` 分枝：寫入 `[防護] 廣告監控期間前景切換至外部套件 (...)`，不誤計 `timeoutForceEscapeCount` 與 `[計時強退]`，於非桌面且非通訊敏感套件時安全執行 `safeNavigateBack(minIntervalMs = 400L)` 後立即喚回遊戲前景。
+
+### 3. 抽抽樂中獎結果關閉鎖定底部 `[關閉]`（第 1–3 次不漂移）
+- **`AutomationEngine`（`handleLotteryDialog`）**：
+  - 將抽抽樂結果視窗強制切換備援頂部座標的門檻由 `lotteryResultCloseAttempts >= 2` 放寬為 `>= 4`，使第 1 至 3 次嘗試皆優先鎖定 `lotteryTask.findLotteryResultCloseButton()`（底部 `[關閉]` 按鈕），不再於第 2 次即漂移誤觸背景右上角 `X`。
+
+---
+
+## 建置與測試驗證
+- **目標 Gradle 單元測試 (`:app:testDebugUnitTest --no-daemon` 篩選 `v115106.*` / `v115105.*` / `v115104.*` / `v115103.*` / `v115102.*` / `v115101.*` / `v115100.*` / `v1159*` / `v1158*` / `UpdateCheckerTest`)**：27 個測試套件、121 項測試全數通過 (0 failures / 0 errors / 0 skipped)，含新增 `V1_15_106SimulationTest` 4 項測試（本目標測試範圍未包含舊版 m1/tier1/tier2 測試）。
+- **Python 壓力測試 (`stress_harness_m1.py` / `m2.py` / `m3.py`)**：全數以 exit code 0 通過。
+- **正式簽章建置 (`:app:assembleRelease`)**：已單獨執行正式簽章建置與輸出驗證。
+
+---
+
+## 歷史版本資訊 (v1.15.105)
 - 版本名稱：v1.15.105
 - 版本代碼：versionCode 138, versionName "1.15.105"
 - 發布類型：正式版本 (Release)
 
 ---
 
-## 概述
+### 概述 (v1.15.105)
 本版本依據使用者提供的 89.2 秒實錄螢幕影片，完整定位並修復「Unity Ads 隱私權／AdChoices 資訊頁卡死」、「底部藍條進度廣告遭誤滑與盲點反覆跳轉網頁」以及「設定 90 秒但未滿設定秒數即於 ~53s 提早強退重啟 App」三大問題：
 
 > 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。

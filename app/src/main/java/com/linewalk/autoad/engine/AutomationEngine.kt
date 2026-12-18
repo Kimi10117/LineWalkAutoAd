@@ -2292,11 +2292,11 @@ class AutomationEngine private constructor(private val context: Context) {
                 delay(500)
                 return
             }
-            val resultCloseBtn = if (lotteryResultCloseAttempts >= 2) {
-                lotteryTask.getCloseButtonBounds(sw, sh, ocrItems, screenBitmap, attempt = lotteryResultCloseAttempts - 1)
+            val resultCloseBtn = if (lotteryResultCloseAttempts >= 4) {
+                lotteryTask.getCloseButtonBounds(sw, sh, ocrItems, screenBitmap, attempt = lotteryResultCloseAttempts - 3)
             } else {
                 lotteryTask.findLotteryResultCloseButton(screenBitmap, ocrItems)
-                    ?: lotteryTask.getCloseButtonBounds(sw, sh, ocrItems, screenBitmap, attempt = 1)
+                    ?: lotteryTask.getCloseButtonBounds(sw, sh, ocrItems, screenBitmap, attempt = lotteryResultCloseAttempts)
             }
             lotteryResultRewardWaitTicks = 0
             currentPhaseEmptyTicks = 0
@@ -4246,23 +4246,35 @@ class AutomationEngine private constructor(private val context: Context) {
             }
 
             is AdStepResult.ForceBringGameToFront -> {
-                timeoutForceEscapeCount++
                 val targetGamePkg = resolvePreferredGamePackage(service)
-                appendLog("[計時強退] ${res.reason} (耗時=${res.elapsedSec}s, 前景=${res.foregroundPkg})，強制喚醒散步趣 ($targetGamePkg) 拉回前景！")
-                appendLog(buildPhoneStateSnapshot("FORCE_BRING_FRONT(${res.reason})", service, screenBitmap, ocrItems))
-                val ocrDigest = formatStagnationOcrDigest(ocrItems, sw, sh, maxItems = 6)
-                    .ifBlank { "(無可辨識文字，可能為純圖片或靜音影片廣告)" }
-                val topCornerDigest = formatTopCornerOcrDigest(ocrItems, sw, sh, maxItems = 5)
-                val cornerSuffix = if (topCornerDigest.isNotBlank()) " | 頂角按鈕文字: $topCornerDigest" else ""
-                appendLog("[畫面線索] 停滯畫面 OCR 摘要: $ocrDigest$cornerSuffix")
-                recoverStuckAdToMainScreen(
-                    service = service,
-                    sourceBitmap = screenBitmap,
-                    targetGamePkg = targetGamePkg,
-                    nonGameTriggerDesc = "${res.reason} 後前景仍非遊戲套件"
-                )
-                adCloserHandler.clearAdSessionTimer()
-                transitionTo(EngineState.IN_GAME_SCAN, "強制拉回散步趣主畫面，繼續巡邏...", "[巡邏] 重新巡邏中...")
+                if (res.reason == "NON_GAME_OR_AD_PKG_GUARD") {
+                    appendLog("[防護] 廣告監控期間前景切換至外部套件 (${res.foregroundPkg} | 耗時=${res.elapsedSec}s)，嚴禁點擊並立即拉回《LINE 散步趣》！")
+                    val extPkg = res.foregroundPkg
+                    val isLauncherFg = extPkg.contains("launcher", ignoreCase = true)
+                    if (!isLauncherFg && !AppConfig.isMessagingOrSensitiveExternalApp(extPkg)) {
+                        service.safeNavigateBack(minIntervalMs = 400L)
+                    }
+                    service.bringAppToFront(targetGamePkg)
+                    adCloserHandler.clearAdSessionTimer()
+                    transitionTo(EngineState.IN_GAME_SCAN, "外部套件安全拉回散步趣，繼續巡邏...", "[巡邏] 恢復巡邏中...")
+                } else {
+                    timeoutForceEscapeCount++
+                    appendLog("[計時強退] ${res.reason} (耗時=${res.elapsedSec}s, 前景=${res.foregroundPkg})，強制喚醒散步趣 ($targetGamePkg) 拉回前景！")
+                    appendLog(buildPhoneStateSnapshot("FORCE_BRING_FRONT(${res.reason})", service, screenBitmap, ocrItems))
+                    val ocrDigest = formatStagnationOcrDigest(ocrItems, sw, sh, maxItems = 6)
+                        .ifBlank { "(無可辨識文字，可能為純圖片或靜音影片廣告)" }
+                    val topCornerDigest = formatTopCornerOcrDigest(ocrItems, sw, sh, maxItems = 5)
+                    val cornerSuffix = if (topCornerDigest.isNotBlank()) " | 頂角按鈕文字: $topCornerDigest" else ""
+                    appendLog("[畫面線索] 停滯畫面 OCR 摘要: $ocrDigest$cornerSuffix")
+                    recoverStuckAdToMainScreen(
+                        service = service,
+                        sourceBitmap = screenBitmap,
+                        targetGamePkg = targetGamePkg,
+                        nonGameTriggerDesc = "${res.reason} 後前景仍非遊戲套件"
+                    )
+                    adCloserHandler.clearAdSessionTimer()
+                    transitionTo(EngineState.IN_GAME_SCAN, "強制拉回散步趣主畫面，繼續巡邏...", "[巡邏] 重新巡邏中...")
+                }
             }
 
             is AdStepResult.SwipedToReveal -> {

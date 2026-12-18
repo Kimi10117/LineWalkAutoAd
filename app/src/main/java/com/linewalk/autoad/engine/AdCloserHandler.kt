@@ -221,21 +221,25 @@ class AdCloserHandler(
      */
     fun markRecentRedirect(clickedPoint: Point? = null, fromExternalApp: Boolean = false) {
         val now = System.currentTimeMillis()
-        // 僅在點擊後 5.5 秒內發生的外部跳轉才歸因於前一次隱式點擊座標，防止 11–12 秒後的 SDK 自動跳轉誤將真實關閉區拉黑
+        // 僅在點擊後 5.5 秒內發生的外部跳轉才歸因於前一次隱式點擊座標，防止 11–12 秒後的 SDK 自動跳轉誤將真實關閉區拉黑；
+        // 若最近 4.5 秒內剛執行過喚醒滑動，則將此次隱式跳轉歸因於滑動，切勿誤殺先前點擊的真實關閉按鈕！
+        val recentlySwipedReveal = lastRevealSwipeTimeMs > 0L && now - lastRevealSwipeTimeMs <= 4_500L
+        if (recentlySwipedReveal) {
+            lastRevealSwipeRedirected = true
+        }
         val isRecentClickForAttribution = clickedPoint == null &&
+            !recentlySwipedReveal &&
             lastClickedPoint != null &&
             lastAdClickTimeMs > 0L &&
             now - lastAdClickTimeMs <= 5_500L
-        if (lastRevealSwipeTimeMs > 0L && now - lastRevealSwipeTimeMs <= 3_500L) {
-            lastRevealSwipeRedirected = true
-        }
         val pt = clickedPoint ?: if (isRecentClickForAttribution) lastClickedPoint else null
         val sw = currentScreenWidth
         val sh = currentScreenHeight
         val clickedLeftCorner = pt != null && sw > 0 && sh > 0 &&
             pt.x < (sw * 0.25f).toInt() && pt.y < (sh * 0.20f).toInt()
         val leftCornerWindowMs = if (fromExternalApp) 10000L else 6000L
-        val recentLeftCornerClick = lastLeftCornerClickTimeMs > 0L &&
+        val recentLeftCornerClick = !recentlySwipedReveal &&
+            lastLeftCornerClickTimeMs > 0L &&
             now - lastLeftCornerClickTimeMs < leftCornerWindowMs
         if (clickedLeftCorner || recentLeftCornerClick) {
             leftCornerRedirectCount++
@@ -248,12 +252,12 @@ class AdCloserHandler(
         redirectCount++
         lastRedirectReturnTimeMs = now
 
-        val expectedSkip = isExpectedSkipLabel(lastClickedAdLabel)
+        val expectedSkipOrHighConf = isExpectedSkipLabel(lastClickedAdLabel) || isHighConfidenceAdTarget(lastClickedAdLabel)
         if (pt != null) {
             redirectPointCounts.add(pt)
             val nearbyRedirects = countNearbyPoints(redirectPointCounts, pt)
-            // 非略過標籤（如幾何 X 或未知點）一旦直接引發外部跳轉，就地封鎖該座標不再二次誤點；略過標籤保留 2 次寬容
-            if (!expectedSkip || nearbyRedirects >= 2) {
+            // 非略過／非高可信節點（如幾何 X 或未知點）一旦直接引發外部跳轉，就地封鎖該座標；略過標籤與高可信關閉鈕保留 2 次寬容以免轉場誤殺
+            if (!expectedSkipOrHighConf || nearbyRedirects >= 2) {
                 addBlacklistPoint(pt)
                 lastBlacklistedEventDiag = "pt=(${pt.x},${pt.y}) | src=${lastClickedAdLabel ?: "unknown"} | elapsed=${getElapsedSeconds()}s | redir=$redirectCount"
                 if (lastClickedAdLabel == "右上角略過鈕(▶|)" || lastClickedAdLabel == "左上角略過鈕(▶|)") {
@@ -791,7 +795,9 @@ class AdCloserHandler(
         // 1A-1. 強制外部套件零點擊防線：若前景既非遊戲本體亦非合法廣告容器，嚴禁任何點擊，立即切回《LINE 散步趣》！
         if (fgPkg != null && !isGame && !isAd) {
             hasAdActuallyShown = true
-            markRecentRedirect()
+            if (!fgPkg.contains("launcher", ignoreCase = true)) {
+                markRecentRedirect(fromExternalApp = true)
+            }
             return AdStepResult.ForceBringGameToFront(elapsedSec, fgPkg, "NON_GAME_OR_AD_PKG_GUARD")
         }
 
@@ -2216,15 +2222,17 @@ class AdCloserHandler(
                     t.contains("FedEx", ignoreCase = true) ||
                     t.contains("Criteo", ignoreCase = true) ||
                     t.contains("AdChoices", ignoreCase = true) ||
+                    t.contains("Shopee", ignoreCase = true) ||
+                    t.contains("蝦皮") ||
+                    t.contains("蝦幣") ||
+                    t.contains("免運") ||
+                    t.contains("商城") ||
+                    t.contains("購物") ||
                     t.contains("$")
             }
-            val shouldMidAdRevealSwipe = elapsedSec in 12..40 &&
-                closeClickCount == 0 &&
-                revealSwipeCount < 2 &&
-                !isMetaAd &&
-                !hasBottomProgressBar &&
-                !hasStoreOrEndCardMarkers
-            if ((hasPlayableKeywords && !hasStoreOrEndCardMarkers) || shouldMidAdRevealSwipe) {
+            // 僅對真正包含試玩關鍵字之可玩式廣告（且非商店／非進度條廣告）執行側邊喚醒滑動，
+            // 徹底杜絕 21–26s 對一般影音／蝦皮廣告盲滑引發外部跳轉！
+            if (hasPlayableKeywords && !hasStoreOrEndCardMarkers && !hasBottomProgressBar) {
                 revealSwipeCount++
                 lastRevealSwipeTimeMs = now
                 hasAdActuallyShown = true
