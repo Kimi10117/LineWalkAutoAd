@@ -919,8 +919,15 @@ class OcrRecognizer {
                 t.contains("請求失敗") ||
                 t.contains("無法取得資料") ||
                 t.contains("無法讀取資料") ||
+                t.contains("無法讀取") ||
                 t.contains("讀取資料失敗") ||
-                t.contains("資料讀取失敗")
+                t.contains("資料讀取失敗") ||
+                t.contains("讀取資料") ||
+                t.contains("資料讀取") ||
+                t.contains("將重新啟動") ||
+                t.contains("重新啟動應用程式") ||
+                t.contains("重啟應用程式") ||
+                t.contains("重開應用程式")
         }
     }
 
@@ -969,8 +976,15 @@ class OcrRecognizer {
                 t.contains("請求失敗") ||
                 t.contains("無法取得資料") ||
                 t.contains("無法讀取資料") ||
+                t.contains("無法讀取") ||
                 t.contains("讀取資料失敗") ||
                 t.contains("資料讀取失敗") ||
+                t.contains("讀取資料") ||
+                t.contains("資料讀取") ||
+                t.contains("將重新啟動") ||
+                t.contains("重新啟動應用程式") ||
+                t.contains("重啟應用程式") ||
+                t.contains("重開應用程式") ||
                 t.contains("取得失敗")
         }
 

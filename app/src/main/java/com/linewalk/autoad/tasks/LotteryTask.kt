@@ -493,6 +493,8 @@ class LotteryTask {
                 t.contains("還沒有邀請好友") ||
                 t.contains("實在太可惜了") ||
                 (t.contains("邀請好友") && !t.contains("分享")) ||
+                (t.contains("請好友") && !t.contains("分享")) ||
+                (t.contains("激請好友") && !t.contains("分享")) ||
                 t.contains("最高可獲") ||
                 t.contains("Sponsored", ignoreCase = true) ||
                 t.contains("開啟商店") ||

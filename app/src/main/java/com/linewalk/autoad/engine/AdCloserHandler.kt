@@ -94,10 +94,12 @@ class AdCloserHandler(
     private var visualRepeatBlacklistPoint: Point? = null
     private var phaseUpgradeExplicitOcrClickCount: Int = 0
     private var nextAdPodGraceExtended: Boolean = false
+    private data class CrossAdGeoRedirect(val normX: Float, val normY: Float, val timestampMs: Long)
     private val redirectPointCounts = mutableListOf<Point>()
     private val clickedHistory = mutableListOf<Point>()
     private val cornerOcrXClickHistory = mutableListOf<Point>()
     private val blacklistedPoints = mutableListOf<Point>()
+    private val crossAdGeoRedirectHistory = mutableListOf<CrossAdGeoRedirect>()
 
     fun consumeLastBlacklistEventDiag(): String? {
         val msg = lastBlacklistedEventDiag
@@ -253,6 +255,10 @@ class AdCloserHandler(
         lastRedirectReturnTimeMs = now
 
         val expectedSkipOrHighConf = isExpectedSkipLabel(lastClickedAdLabel) || isHighConfidenceAdTarget(lastClickedAdLabel)
+        if (pt != null && isGeoXTarget(lastClickedAdLabel) && sw > 0 && sh > 0) {
+            crossAdGeoRedirectHistory.removeAll { now - it.timestampMs > 600_000L }
+            crossAdGeoRedirectHistory.add(CrossAdGeoRedirect(pt.x.toFloat() / sw, pt.y.toFloat() / sh, now))
+        }
         if (pt != null) {
             redirectPointCounts.add(pt)
             val nearbyRedirects = countNearbyPoints(redirectPointCounts, pt)
@@ -409,10 +415,13 @@ class AdCloserHandler(
             if (currentHasThreeButtonNavBar && y >= currentEffectiveBottomY - (sh * 0.005f).toInt()) {
                 return true
             }
-            // 排除中央動態島與系統通知安全禁區 (x in 18%..82% sw, y < 8% sh)
+            // 排除中央動態島與系統通知安全禁區 (x in 18%..82% sw, y < 8% sh) 及與服務層一致之極頂部狀態列硬禁區
             if (x in (sw * 0.18f).toInt()..(sw * 0.82f).toInt()) {
                 if (y < (sh * 0.08f).toInt()) return true
             }
+            val hardStatusBarCeiling = (ScreenViewportCalibrator.getStatusBarSafeHeight(sw, sh) * 0.85f)
+                .coerceAtLeast(sh * 0.028f)
+            if (y < hardStatusBarCeiling) return true
             if (isCurrentAdTopSponsored) {
                 // Meta Sponsored 頂部白底橫幅模式 (同時支援 3M y≈0.029h 與 Trip.com y≈0.067h)：
                 // 1) 頂部系統狀態列邊界保護
@@ -486,6 +495,9 @@ class AdCloserHandler(
             if (x in (sw * 0.18f).toInt()..(sw * 0.82f).toInt() && y < (sh * 0.08f).toInt()) {
                 return true
             }
+            val hardStatusBarCeiling = (ScreenViewportCalibrator.getStatusBarSafeHeight(sw, sh) * 0.85f)
+                .coerceAtLeast(sh * 0.028f)
+            if (y < hardStatusBarCeiling) return true
             if (isCurrentAdTopSponsored) {
                 if (y < (sh * 0.015f).toInt()) return true
                 val isLeftCloseZone = x in (sw * 0.025f).toInt()..(sw * 0.120f).toInt() &&
@@ -1890,6 +1902,7 @@ class AdCloserHandler(
                 screenBitmap = screenBitmap,
                 blacklistedCoord = { x, y ->
                     isInvalidOrBlacklisted(x, y) ||
+                        isCrossAdGeoXCoolingDown(x, y, elapsedSec) ||
                         isBlockedByCornerPillOrSurveyOcr(x, y, ocrItems, sw, sh) ||
                         (!leftCornerAllowedForAd && isInLeftCornerZone(x, y)) ||
                         (isInLeftCornerZone(x, y) && !isCurrentAdTopSponsored && y < (sh * 0.036f).toInt())
@@ -1938,6 +1951,7 @@ class AdCloserHandler(
                             x !in focusMinX..focusMaxX ||
                                 y !in focusMinY..focusMaxY ||
                                 isInvalidOrBlacklisted(x, y) ||
+                                isCrossAdGeoXCoolingDown(x, y, elapsedSec) ||
                                 isBlockedByCornerPillOrSurveyOcr(x, y, ocrItems, sw, sh)
                         },
                         isRelaxed = true,
@@ -2553,6 +2567,18 @@ class AdCloserHandler(
         return target
     }
 
+    internal fun isCrossAdGeoXCoolingDown(x: Int, y: Int, elapsedSec: Int): Boolean {
+        if (elapsedSec >= 35 || currentScreenWidth <= 0 || currentScreenHeight <= 0) return false
+        val now = System.currentTimeMillis()
+        crossAdGeoRedirectHistory.removeAll { now - it.timestampMs > 600_000L }
+        val nx = x.toFloat() / currentScreenWidth
+        val ny = y.toFloat() / currentScreenHeight
+        val hits = crossAdGeoRedirectHistory.count {
+            hypot((it.normX - nx).toDouble(), (it.normY - ny).toDouble()) < 0.06
+        }
+        return hits >= 2
+    }
+
     private fun isGeoXTarget(label: String?): Boolean {
         return label == "左上角幾何X" ||
             label == "右上角幾何X" ||
@@ -2805,6 +2831,16 @@ class AdCloserHandler(
         label: String? = null
     ) {
         val effectiveLabel = label ?: lastClickedAdLabel
+        val prevBlockCount = service.gestureBlockCount
+        var dispatched = false
+        FloatingOverlayService.clickWithOverlayPassthrough(rect) {
+            dispatched = service.clickRect(rect, maxJitterPx = 2, allowTopSafeZone = true)
+        }
+        // 若底層安全閘門實際攔截了此次手勢（gestureBlockCount 增加），切勿寫入點擊歷史、拉黑名單或延後返回鍵，
+        // 避免如狀態列硬禁區假 X 反覆誤計 repeat=2 並拖延 4.5 秒。
+        if (!dispatched && service.gestureBlockCount > prevBlockCount) {
+            return
+        }
         if (label != null) {
             lastClickedAdLabel = label
         }
@@ -2864,9 +2900,6 @@ class AdCloserHandler(
             lastBackActionTimeMs = max(lastBackActionTimeMs, System.currentTimeMillis() + backDelayMs)
         }
         closeClickCount++
-        FloatingOverlayService.clickWithOverlayPassthrough(rect) {
-            service.clickRect(rect, maxJitterPx = 2, allowTopSafeZone = true)
-        }
     }
 
     fun isGameScreenVisible(service: AutoAdAccessibilityService, screenBitmap: Bitmap, ocrItems: List<OcrItem>): Boolean {

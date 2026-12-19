@@ -209,6 +209,7 @@ class AutomationEngine private constructor(private val context: Context) {
     private var friendGiftReturnHomeTicks = 0
     private var friendGiftOpenDrawerTicks = 0
     private var friendGiftDialogRetryCount = 0
+    internal var friendTabOpenAttempts = 0
     private var pendingGiftButtonClickPoint: android.graphics.Point? = null
     internal val claimedBingoColumns = mutableSetOf<Int>()
     internal val bingoColumnRetryCount = mutableMapOf<Int, Int>()
@@ -423,6 +424,7 @@ class AutomationEngine private constructor(private val context: Context) {
         friendGiftReturnHomeTicks = 0
         friendGiftOpenDrawerTicks = 0
         friendGiftDialogRetryCount = 0
+        friendTabOpenAttempts = 0
         pendingGiftButtonClickPoint = null
         friendGiftTask.resetSession()
         currentPhaseEmptyTicks = 0
@@ -1568,12 +1570,11 @@ class AutomationEngine private constructor(private val context: Context) {
                     delay(400)
                     return
                 }
-                // lotteryTask.getCloseButtonBounds(sw, sh)
-                val closeBtn = if (lotteryDialogCloseAttempts == 5) {
-                    Rect((sw * 0.40f).toInt(), (sh * 0.045f).toInt(), (sw * 0.60f).toInt(), (sh * 0.068f).toInt())
-                } else {
-                    lotteryTask.getCloseButtonBounds(sw, sh, ocrItems, screenBitmap, attempt = lotteryDialogCloseAttempts)
+                // 避免第 5 次嘗試誤落中央動態島正下方硬禁區 (x=40%..60%, y=4.5%..6.8%)，改先安全返回並維持右上角尋跡
+                if (lotteryDialogCloseAttempts == 5) {
+                    service.safeNavigateBack(minIntervalMs = 400L, allowInGame = true)
                 }
+                val closeBtn = lotteryTask.getCloseButtonBounds(sw, sh, ocrItems, screenBitmap, attempt = lotteryDialogCloseAttempts)
                 appendLog("[抽抽樂] 抽抽樂已完成，點擊右上角 (X) 關閉視窗 (嘗試: $lotteryDialogCloseAttempts/5)")
                 FloatingOverlayService.clickWithOverlayPassthrough(closeBtn) {
                     service.clickRect(closeBtn, allowTopSafeZone = true)
@@ -1691,6 +1692,7 @@ class AutomationEngine private constructor(private val context: Context) {
         // B5. 檢查是否正在底部導覽列「好友」頁面
         if (friendGiftTask.isFriendsPage(ocrItems, sh)) {
             nonGameScreenTicks = 0
+            friendTabOpenAttempts = 0
             if (isFriendGiftCompleted && isReceiveGiftCompleted) {
                 val mainTabBtn = friendGiftTask.getBottomMainTabRect(sw, sh, ocrItems)
                 appendLog("[完成] 好友送禮與收禮皆已完成，點擊底部【集點】返回首頁並啟動下一輪巡邏！")
@@ -2681,6 +2683,7 @@ class AutomationEngine private constructor(private val context: Context) {
                 // 多次嘗試送禮未果，點擊 [取消] 關閉彈窗，避免卡死在當前好友
                 val cancelBtn = friendGiftTask.findSendGiftCancelButton(screenBitmap, ocrItems)
                 friendGiftDialogRetryCount = 0
+        friendTabOpenAttempts = 0
                 appendLog("[禮物]【好友送禮】送禮彈窗多次無回應，點擊【取消】關閉彈窗並繼續巡邏下一位！")
                 FloatingOverlayService.clickWithOverlayPassthrough(cancelBtn) {
                     service.clickRect(cancelBtn)
@@ -2690,6 +2693,7 @@ class AutomationEngine private constructor(private val context: Context) {
             }
         } else {
             friendGiftDialogRetryCount = 0
+        friendTabOpenAttempts = 0
             // 彈窗未開啟：檢查前次點擊之按鈕是否已達 2 次嘗試上限
             val lastPoint = pendingGiftButtonClickPoint
             if (lastPoint != null) {
@@ -2707,6 +2711,7 @@ class AutomationEngine private constructor(private val context: Context) {
         if (nextGiftBtn != null) {
             friendGiftEmptyTicks = 0
             friendGiftDialogRetryCount = 0
+        friendTabOpenAttempts = 0
             val btnPoint = android.graphics.Point(nextGiftBtn.centerX(), nextGiftBtn.centerY())
             pendingGiftButtonClickPoint = btnPoint
             val attempt = friendGiftTask.recordButtonClick(btnPoint, sh)
@@ -3242,7 +3247,18 @@ class AutomationEngine private constructor(private val context: Context) {
 
             PatrolPhase.FRIEND_GIFT -> {
                 if (!config.enableFriendGiftTask || isFriendGiftCompleted) {
+                    friendTabOpenAttempts = 0
                     currentPhase = getNextPhase(PatrolPhase.FRIEND_GIFT)
+                    return
+                }
+                friendTabOpenAttempts++
+                if (friendTabOpenAttempts >= 8) {
+                    appendLog("[斷路器] 連續點擊底部【好友】達 $friendTabOpenAttempts 次仍未進入好友頁，發送安全返回鍵並推進至下一階段！")
+                    friendTabOpenAttempts = 0
+                    isFriendGiftCompleted = true
+                    service.safeNavigateBack(minIntervalMs = 400L, allowInGame = true)
+                    currentPhase = getNextPhase(PatrolPhase.FRIEND_GIFT)
+                    updateDetail("[斷路器] 開啟好友頁逾時，推進下一階段...", "[斷路器] 好友頁逾時")
                     return
                 }
                 appendLog("[禮物] 點擊底部導覽列【好友】按鈕...")
@@ -3304,6 +3320,8 @@ class AutomationEngine private constructor(private val context: Context) {
         confirmedEmptyTabs.clear()
         adLoadErrorCountPerTab.clear()
         emptyTicksOnCurrentTab = 0
+        tabStagnationTicks = 0
+        nonMainScreenIdleTicks = 0
         needsInitialTabSync = true
         tabSwitchRetries = 0
         popupRetryTicks = 0
@@ -3331,6 +3349,7 @@ class AutomationEngine private constructor(private val context: Context) {
         friendGiftReturnHomeTicks = 0
         friendGiftOpenDrawerTicks = 0
         friendGiftDialogRetryCount = 0
+        friendTabOpenAttempts = 0
         pendingGiftButtonClickPoint = null
         friendGiftTask.resetSession()
 
@@ -3397,6 +3416,7 @@ class AutomationEngine private constructor(private val context: Context) {
             friendGiftReturnHomeTicks = 0
             friendGiftOpenDrawerTicks = 0
             friendGiftDialogRetryCount = 0
+        friendTabOpenAttempts = 0
             friendGiftTask.resetSession()
 
             currentTab = tabPriorityOrder.firstOrNull { it.isEnabled(config) } ?: MainTab.MOVE
@@ -3593,6 +3613,7 @@ class AutomationEngine private constructor(private val context: Context) {
             } else {
                 val normalGiftBtn = friendGiftTask.findNormalGiftButton(screenBitmap, ocrItems)
                 friendGiftDialogRetryCount = 0
+        friendTabOpenAttempts = 0
                 appendLog("[禮物]【好友送禮】等待彈窗改為點擊【${normalGiftBtn.first}】直接送禮！")
                 FloatingOverlayService.clickWithOverlayPassthrough(normalGiftBtn.second) {
                     service.clickRect(normalGiftBtn.second)
@@ -4047,6 +4068,24 @@ class AutomationEngine private constructor(private val context: Context) {
             adCloserHandler.resetClickBlacklist()
             transitionTo(EngineState.IN_GAME_SCAN, "廣告逾時強制拉回散步趣主畫面，繼續巡邏...", "[巡邏] 重新巡邏中...")
             return
+        }
+
+        // 0B. 廣告監控期間若偵測到《LINE 散步趣》抽抽樂中獎結果彈窗遮擋於背景廣告前方（已知重疊 Bug），
+        // 立即點擊前景彈窗底部 [關閉] 按鈕解除遮擋，避免誤點背後廣告 X 並枯等 65s 觸發假 AD_WATCHDOG_TIMEOUT！
+        val isWinResultBlockingAd = adElapsed >= 10 &&
+            AppConfig.isGamePackage(service.getForegroundPackageName()) &&
+            lotteryTask.isLotteryWinResultScreen(ocrItems, sh, screenBitmap) &&
+            (lotteryTask.hasBackgroundAdBehindLotteryResult(ocrItems, sh) || currentPhase == PatrolPhase.LOTTERY)
+        if (isWinResultBlockingAd) {
+            val resultCloseBtn = lotteryTask.findLotteryResultCloseButton(screenBitmap, ocrItems)
+            if (resultCloseBtn != null) {
+                appendLog("[抽抽樂] 廣告監控期間偵測到中獎結果彈窗遮擋背景廣告，優先點擊前景彈窗 [關閉] 按鈕 ${formatPointCoord(resultCloseBtn, sw, sh)}")
+                FloatingOverlayService.clickWithOverlayPassthrough(resultCloseBtn) {
+                    service.clickRect(resultCloseBtn, allowTopSafeZone = true)
+                }
+                delay(400)
+                return
+            }
         }
 
         val res = adCloserHandler.processAdTick(service, screenBitmap, ocrItems)

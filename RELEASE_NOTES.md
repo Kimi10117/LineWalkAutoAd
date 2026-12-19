@@ -1,13 +1,55 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
+- 版本名稱：v1.15.107
+- 版本代碼：versionCode 140, versionName "1.15.107"
+- 發布類型：正式版本 (Release)
+
+---
+
+## 概述
+本版本依據 `Flip 5 (SM-F731N)` 與 `S24FE (SM-S7210)` 的 3 份 `v1.15.106` 實機診斷日誌與 1 張截圖（`Screenshot_20261219_123521_LINE .jpg`）進行分析並完成 5 項根因修復，處理「無法讀取資料／將重新啟動應用程式。」彈窗漏辨識與連點好友迴圈、跨廣告幾何 `X` 連跳 `momo`、硬狀態列假 `X` 反覆遭攔截並拉黑、抽抽樂中獎結果遮擋背景廣告，以及抽抽樂第 5 次關閉誤觸動態島與輪次停滯計數未歸零問題：
+
+> 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
+
+---
+
+## 主要更新內容
+
+### 1. 「無法讀取資料／將重新啟動應用程式。」彈窗 OCR 寬容辨識與好友頁斷路器
+- **`OcrRecognizer`（`isNetworkErrorDialog` / `findAdLoadErrorCloseButton`）**：補入 `無法讀取`、`讀取資料`、`資料讀取`、`將重新啟動`、`重新啟動應用程式`、`重啟應用程式`、`重開應用程式` 等關鍵字，避免標題缺字時漏掉截圖中的錯誤彈窗。
+- **`AutomationEngine`（`FRIEND_GIFT`）**：新增 `friendTabOpenAttempts` 斷路器，連續點擊底部【好友】達 8 次仍未進入好友頁時，發送安全返回鍵並推進至下一階段，杜絕如實機連續點擊 143 次的死迴圈；並於進入好友頁、完成輪次與停止時確實歸零。
+
+### 2. 跨廣告幾何 `X` 誤觸 10 分鐘冷卻（防連跳 `momo`）
+- **`AdCloserHandler`（`isCrossAdGeoXCoolingDown` / `crossAdGeoRedirectHistory`）**：維持既有 6s／10s 幾何 `X` 偵測門檻以確保與歷代廣告相容，同時新增跨廣告正規化座標紀錄；當同一幾何 `X` 區域在 10 分鐘內跨 2 支廣告觸發外部跳轉時，於前 `35s` 自動冷卻抑制，防止重複誤點連跳 `com.momo.mobile.shoppingv2.android`。
+
+### 3. 硬狀態列禁區預篩與底層攔截不入黑名單
+- **`AdCloserHandler`（`isInvalidOrBlacklisted` / `isInvalidOrBlacklistedForExplicitOcrClose` / `recordAndClick`）**：補齊與 `AutoAdAccessibilityService` 閘門 4 一致之 `hardStatusBarCeiling` 預篩（過濾 `1080x2340` 左上角 `(68, 68)` 狀態列假 `X`），且在 `recordAndClick` 先執行手勢點擊；若 `gestureBlockCount` 增加且點擊未派發，則不寫入點擊歷史、黑名單與 `4.5s` 返回鍵延後。
+
+### 4. 廣告監控期間解除抽抽樂中獎結果重疊遮擋
+- **`LotteryTask`（`hasBackgroundAdBehindLotteryResult`）**：新增實機缺字廣告關鍵字 `請好友` 與 `激請好友`（排除含「分享」文字），且不單憑頂角 `X` 誤判背景廣告，保護正常抽抽樂視窗自有的右上角 `X`。
+- **`AutomationEngine`（`handleAdWatching`）**：當廣告經過 `>= 10s`、前景為遊戲套件且偵測抽抽樂中獎結果彈窗擋在背景廣告前（或處於 `LOTTERY` 階段）時，立即優先點擊前景底部 `[關閉]`，避免誤點背後廣告 `X` 並枯等 `65s` 逾時。
+
+### 5. 抽抽樂第 5 次關閉避開動態島硬禁區與輪次重置停滯計數
+- **`AutomationEngine`（抽抽樂已完成關閉 / `handleRoundCompletion`）**：移除第 5 次關閉直接點擊中央動態島正下方 `(x=40%..60%, y=4.5%..6.8%)` 的座標，改先執行 `safeNavigateBack(minIntervalMs = 400L, allowInGame = true)` 並維持右上角尋跡；並於 `handleRoundCompletion()` 主動歸零 `tabStagnationTicks` 與 `nonMainScreenIdleTicks`，避免【遊戲】分頁每 5 輪誤觸 `[自癒]`。
+
+---
+
+## 建置與測試驗證
+- **目標 Gradle 單元測試 (`:app:testDebugUnitTest --no-daemon` 篩選 `v115107.*` / `v115106.*` / `v115105.*` / `v115104.*` / `v115103.*` / `v115102.*` / `v115101.*` / `v115100.*` / `v1159*` / `v1158*` / `UpdateCheckerTest`)**：28 個測試套件、127 項測試全數通過 (0 failures / 0 errors / 0 skipped)，含新增 `V1_15_107SimulationTest` 6 項測試（本目標測試範圍未包含舊版 m1/tier1/tier2 測試）。
+- **Python 壓力測試 (`stress_harness_m1.py` / `m2.py` / `m3.py`)**：全數以 exit code 0 通過。
+- **正式簽章建置 (`:app:assembleRelease --no-daemon`)**：獨立執行正式簽章建置驗證。
+
+---
+
+## 歷史版本資訊 (v1.15.106)
 - 版本名稱：v1.15.106
 - 版本代碼：versionCode 139, versionName "1.15.106"
 - 發布類型：正式版本 (Release)
 
 ---
 
-## 概述
+### 概述 (v1.15.106)
 本版本依據 `samsung SM-F731N` 實機 `v1.15.105` 診斷日誌（`2026-12-18 09:42:37`–`10:03:07`）進行分析與修復，徹底解決「非試玩影片／Shopee 電商廣告遭誤滑觸發外部跳轉」、「系統桌面短暫過場與滑動誤跳導致真實關閉節點（`closebtnimg`）遭單次拉黑並誤計 `[計時強退]`」以及「抽抽樂中獎結果彈窗第 2–3 次關閉漂移誤觸背景 `X`」三大問題：
 
 > 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
