@@ -102,46 +102,46 @@ jobs:
       - name: Update Tag and Publish APK to GitHub Releases
         run: |
           git tag -f latest-apk
-          git tag -f v1.15.107
+          git tag -f v1.15.108
           git push -f origin latest-apk || true
-          git push -f origin v1.15.107 || true
+          git push -f origin v1.15.108 || true
 
       - name: Publish APK to GitHub Releases (latest-apk)
         uses: softprops/action-gh-release@v2
         with:
             tag_name: latest-apk
-            name: "散步趣助手 v1.15.107 (錯誤彈窗與好友斷路器、跨廣告幾何X冷卻、狀態列假X預篩與抽抽樂重疊脫困 - Run #${{ github.run_number }})"
+            name: "散步趣助手 v1.15.108 (載入中誤判修復、抽抽樂x1獲票還原、宣傳廣告ROI收斂與動態島禁區移除 - Run #${{ github.run_number }})"
             body: |
-              **散步趣助手 v1.15.107 (Run #${{ github.run_number }}) - 錯誤彈窗與好友斷路器、跨廣告幾何X冷卻、狀態列假X預篩與抽抽樂重疊脫困 (相容歷代版本 v1.15.106, v1.15.105, v1.15.104, v1.15.103, v1.15.102, v1.15.101, v1.15.100, v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
-              1. **【錯誤彈窗寬容辨識與好友頁斷路器】**：
-                 - 補齊「無法讀取／將重新啟動應用程式」關鍵字避免缺字漏判，並新增 `FRIEND_GIFT` 連點 8 次未進好友頁斷路器，杜絕實機連續點擊 143 次。
-              2. **【跨廣告幾何 X 10 分鐘冷卻（防連跳 `momo`）】**：
-                 - 維持 6s／10s 既有門檻，同一幾何 `X` 座標區域於 10 分鐘內跨 2 支廣告觸發外部跳轉後，前 35 秒自動抑制避免重複跳轉電商 App。
-              3. **【硬狀態列禁區預篩與攔截隔離】**：
-                 - 對齊 `hardStatusBarCeiling` 過濾頂緣假 `X`；底層安全閘門攔截手勢時不再寫入點擊歷史、黑名單與 `4.5s` 返回鍵延後。
-              4. **【抽抽樂重疊脫困、避開動態島與輪次停滯歸零】**：
-                 - `AD_WATCHING` 偵測中獎結果彈窗遮擋背景廣告（含缺字「請好友」「激請好友」）時立即關閉前景底部 `[關閉]`；抽抽樂第 5 次關閉改安全返回避開動態島；`handleRoundCompletion()` 歸零 `tabStagnationTicks` 與 `nonMainScreenIdleTicks`。
+              **散步趣助手 v1.15.108 (Run #${{ github.run_number }}) - 載入中誤判修復、抽抽樂x1獲票還原、宣傳廣告ROI收斂與動態島禁區移除 (相容歷代版本 v1.15.107, v1.15.106, v1.15.105, v1.15.104, v1.15.103, v1.15.102, v1.15.101, v1.15.100, v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
+              1. **【廣告載入中誤判錯誤彈窗修復】**：
+                 - 區分正常載入覆蓋層文案（「請嘗試重新啟動應用程式」）與真實錯誤彈窗（「將重新啟動應用程式」／「無法讀取資料」），消除每日賓果 4/4 次廣告載入誤觸 `[錯誤/網路]` 退避。
+              2. **【抽抽樂正常中獎結果還原 x1 獲票流程】**：
+                 - 移除 `handleAdWatching` Step `0B` 中的 `|| currentPhase == PatrolPhase.LOTTERY` 條件，僅於實際存在背景廣告特徵時才直接關閉前景中獎彈窗；並於 `isGameScreenVisible` 補上 `中奬`、`分享給好友` 以平順切回 `IN_GAME_SCAN`。
+              3. **【LINE 宣傳廣告右上角 X 搜尋區收斂】**：
+                 - 將 `findLineInHousePromoCloseButton` 幾何搜尋 ROI 收斂至 `x=84%..98.5%, y<=14%`，避免誤點圖面內側假交叉 `(847, 403)`。
+              4. **【賓果與任務視窗第 5 次關閉避開動態島禁區】**：
+                 - 移除中央動態島 `Rect(40%..60%, 4.5%..6.8%)`，改先呼叫 `safeNavigateBack(minIntervalMs = 400L, allowInGame = true)` 並沿用右上角關閉鈕尋跡。
               5. **【測試與建置驗證】**：
-                 - 新增 `V1_15_107SimulationTest`（6 項測試），目標範圍單元測試 28 套件 127 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 140 / versionName 1.15.107，完整保留歷代 APK 與發布紀錄）。
+                 - 新增 `V1_15_108SimulationTest`（4 項測試），目標範圍單元測試 30 套件 137 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 141 / versionName 1.15.108，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false
 
-      - name: Publish Versioned APK to GitHub Releases (v1.15.107)
+      - name: Publish Versioned APK to GitHub Releases (v1.15.108)
         uses: softprops/action-gh-release@v2
         with:
-            tag_name: v1.15.107
-            name: "散步趣助手 v1.15.107 (錯誤彈窗與好友斷路器、跨廣告幾何X冷卻、狀態列假X預篩與抽抽樂重疊脫困)"
+            tag_name: v1.15.108
+            name: "散步趣助手 v1.15.108 (載入中誤判修復、抽抽樂x1獲票還原、宣傳廣告ROI收斂與動態島禁區移除)"
             body: |
-              **散步趣助手 v1.15.107 (Run #${{ github.run_number }}) - 錯誤彈窗與好友斷路器、跨廣告幾何X冷卻、狀態列假X預篩與抽抽樂重疊脫困**
-              1. **【錯誤彈窗寬容辨識與好友頁斷路器】**：
-                 - 補齊「無法讀取／將重新啟動應用程式」關鍵字避免缺字漏判，並新增 `FRIEND_GIFT` 連點 8 次未進好友頁斷路器，杜絕實機連續點擊 143 次。
-              2. **【跨廣告幾何 X 10 分鐘冷卻（防連跳 `momo`）】**：
-                 - 維持 6s／10s 既有門檻，同一幾何 `X` 座標區域於 10 分鐘內跨 2 支廣告觸發外部跳轉後，前 35 秒自動抑制避免重複跳轉電商 App。
-              3. **【硬狀態列禁區預篩與攔截隔離】**：
-                 - 對齊 `hardStatusBarCeiling` 過濾頂緣假 `X`；底層安全閘門攔截手勢時不再寫入點擊歷史、黑名單與 `4.5s` 返回鍵延後。
-              4. **【抽抽樂重疊脫困、避開動態島與輪次停滯歸零】**：
-                 - `AD_WATCHING` 偵測中獎結果彈窗遮擋背景廣告（含缺字「請好友」「激請好友」）時立即關閉前景底部 `[關閉]`；抽抽樂第 5 次關閉改安全返回避開動態島；`handleRoundCompletion()` 歸零 `tabStagnationTicks` 與 `nonMainScreenIdleTicks`。
+              **散步趣助手 v1.15.108 (Run #${{ github.run_number }}) - 載入中誤判修復、抽抽樂x1獲票還原、宣傳廣告ROI收斂與動態島禁區移除**
+              1. **【廣告載入中誤判錯誤彈窗修復】**：
+                 - 區分正常載入覆蓋層文案（「請嘗試重新啟動應用程式」）與真實錯誤彈窗（「將重新啟動應用程式」／「無法讀取資料」），消除每日賓果 4/4 次廣告載入誤觸 `[錯誤/網路]` 退避。
+              2. **【抽抽樂正常中獎結果還原 x1 獲票流程】**：
+                 - 移除 `handleAdWatching` Step `0B` 中的 `|| currentPhase == PatrolPhase.LOTTERY` 條件，僅於實際存在背景廣告特徵時才直接關閉前景中獎彈窗；並於 `isGameScreenVisible` 補上 `中奬`、`分享給好友` 以平順切回 `IN_GAME_SCAN`。
+              3. **【LINE 宣傳廣告右上角 X 搜尋區收斂】**：
+                 - 將 `findLineInHousePromoCloseButton` 幾何搜尋 ROI 收斂至 `x=84%..98.5%, y<=14%`，避免誤點圖面內側假交叉 `(847, 403)`。
+              4. **【賓果與任務視窗第 5 次關閉避開動態島禁區】**：
+                 - 移除中央動態島 `Rect(40%..60%, 4.5%..6.8%)`，改先呼叫 `safeNavigateBack(minIntervalMs = 400L, allowInGame = true)` 並沿用右上角關閉鈕尋跡。
               5. **【測試與建置驗證】**：
-                 - 新增 `V1_15_107SimulationTest`（6 項測試），目標範圍單元測試 28 套件 127 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 140 / versionName 1.15.107，完整保留歷代 APK 與發布紀錄）。
+                 - 新增 `V1_15_108SimulationTest`（4 項測試），目標範圍單元測試 30 套件 137 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 141 / versionName 1.15.108，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false

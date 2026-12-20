@@ -684,10 +684,10 @@ class OcrRecognizer {
         if (screenBitmap != null && sw >= 100 && sh >= 100) {
             val statusBarSafeH = ScreenViewportCalibrator.getStatusBarSafeHeight(sw, sh, screenBitmap)
             val zoneTop = kotlin.math.max(statusBarSafeH + 2, vp.mapContentY(0.045f))
-            val zoneBottom = vp.mapContentY(0.180f).coerceAtLeast(zoneTop + 16)
+            val zoneBottom = vp.mapContentY(0.140f).coerceAtLeast(zoneTop + 16)
             val promoZones = listOf(
                 Rect(
-                    vp.mapContentX(0.75f),
+                    vp.mapContentX(0.84f),
                     zoneTop,
                     vp.mapContentX(0.985f),
                     zoneBottom
@@ -892,10 +892,24 @@ class OcrRecognizer {
     /**
      * 判斷目前畫面是否為《LINE 散步趣》的主畫面（涵蓋『首頁』『步數』『時間』『遊戲』四大分頁，且未開啟彈窗）。
      */
+    private fun hasExplicitAdLoadingCue(items: List<OcrItem>): Boolean {
+        return items.any { item ->
+            val t = item.text.replace(" ", "")
+            t.contains("載入中") ||
+                t.contains("廣告載入") ||
+                t.contains("載入時間過長") ||
+                t.contains("若仍無法獲得解決") ||
+                t.contains("読み込み中") ||
+                (t.contains("Loading", ignoreCase = true) && items.any { it.text.contains("取消") || it.text.contains("Cancel") })
+        }
+    }
+
     /**
      * 判斷 OCR 文字是否明確顯示網路中斷、連線失敗或系統錯誤彈窗（供上層做退避冷卻，避免離線期間高頻狂點）。
      */
     fun isNetworkErrorDialog(items: List<OcrItem>): Boolean {
+        val hasAdLoadingCue = hasExplicitAdLoadingCue(items)
+        val hasLoadingTryRestartHint = items.any { it.text.replace(" ", "").contains("請嘗試") }
         return items.any { item ->
             val t = item.text.replace(" ", "")
             t.contains("網路錯誤") ||
@@ -925,9 +939,11 @@ class OcrRecognizer {
                 t.contains("讀取資料") ||
                 t.contains("資料讀取") ||
                 t.contains("將重新啟動") ||
-                t.contains("重新啟動應用程式") ||
-                t.contains("重啟應用程式") ||
-                t.contains("重開應用程式")
+                (!hasAdLoadingCue && !hasLoadingTryRestartHint && (
+                    t.contains("重新啟動應用程式") ||
+                        t.contains("重啟應用程式") ||
+                        t.contains("重開應用程式")
+                    ))
         }
     }
 
@@ -943,6 +959,8 @@ class OcrRecognizer {
     ): Pair<String, Rect>? {
         val sw = screenBitmap.width
         val sh = screenBitmap.height
+        val hasAdLoadingCue = hasExplicitAdLoadingCue(items)
+        val hasLoadingTryRestartHint = items.any { it.text.replace(" ", "").contains("請嘗試") }
 
         fun matchesErrorKeyword(raw: String): Boolean {
             val t = raw.replace(" ", "")
@@ -982,9 +1000,11 @@ class OcrRecognizer {
                 t.contains("讀取資料") ||
                 t.contains("資料讀取") ||
                 t.contains("將重新啟動") ||
-                t.contains("重新啟動應用程式") ||
-                t.contains("重啟應用程式") ||
-                t.contains("重開應用程式") ||
+                (!hasAdLoadingCue && !hasLoadingTryRestartHint && (
+                    t.contains("重新啟動應用程式") ||
+                        t.contains("重啟應用程式") ||
+                        t.contains("重開應用程式")
+                    )) ||
                 t.contains("取得失敗")
         }
 

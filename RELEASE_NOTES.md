@@ -1,6 +1,39 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
+- 版本名稱：v1.15.108
+- 版本代碼：versionCode 141, versionName "1.15.108"
+- 發布類型：正式版本 (Release)
+
+---
+
+## 概述
+本版本依據 `Flip 5 (SM-F731N)` 兩份 `v1.15.107` 實機診斷日誌（23 輪／8 次廣告完成與 93 輪／33 次廣告完成；合計逾時強退=0、外部跳轉=0、手勢攔截=0、返回遭拒=0）進行分析並完成 2 項 `v1.15.107` 退化缺陷修復與 2 項實機防護改進：
+
+> 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
+
+---
+
+## 主要更新內容
+
+### 1. 修復「廣告載入中」被誤判為系統／網路錯誤彈窗
+- **`OcrRecognizer`（`hasExplicitAdLoadingCue` / `isNetworkErrorDialog` / `findAdLoadErrorCloseButton`）**：LINE 散步趣正常廣告載入覆蓋層含「若廣告載入時間過長，請嘗試重新啟動應用程式。」文案；改為僅在缺乏載入中提示詞且無「請嘗試」字樣時，才將 `重新啟動應用程式`／`重啟應用程式`／`重開應用程式` 判定為錯誤彈窗。完整保留 `將重新啟動`、`無法讀取`、`讀取資料`、`資料讀取` 等真實錯誤彈窗辨識，消除每日賓果 4/4 次載入誤報 `[錯誤/網路]` 退避。
+
+### 2. 修復抽抽樂正常中獎結果被 Step `0B` 劫持略過 `[x1 獲得]`
+- **`AutomationEngine`（`handleAdWatching` Step `0B`）**：移除 `|| currentPhase == PatrolPhase.LOTTERY` 條件，僅於實際偵測到背景廣告特徵（`hasBackgroundAdBehindLotteryResult`）時才在監控中直接關閉前景中獎彈窗，避免 8/8 次正常中獎結果彈窗略過綠色 `[x1 獲得]` 獲票按鈕。
+- **`AdCloserHandler`（`isGameScreenVisible`）**：於抽抽樂子視窗特徵補上 `中奬` 與 `分享給好友`（前置仍受宣傳廣告與明確廣告標記否決保護），確保正常中獎結果平順切回 `IN_GAME_SCAN`。
+
+### 3. 收斂 LINE 宣傳廣告右上角 `(X)` 幾何搜尋區
+- **`OcrRecognizer`（`findLineInHousePromoCloseButton`）**：將幾何交叉搜尋 ROI 由 `x=75%..98.5%, y=4.5%..18%` 收斂至 `x=84%..98.5%, y<=14%`，避免反覆誤點圖面內側假交叉 `(847, 403 | 78.4%, 15.3%)`。
+
+### 4. 移除賓果與任務視窗第 5 次關閉動態島禁區座標
+- **`AutomationEngine`（`bingoDialogCloseAttempts == 5` / `missionDialogCloseAttempts == 5`）**：比照抽抽樂視窗修正，移除 `x=40%..60%, y=4.5%..6.8%` 中央動態島禁區 `Rect`，改先呼叫 `safeNavigateBack(minIntervalMs = 400L, allowInGame = true)` 並沿用右上角關閉鈕尋跡。
+
+---
+
+## 歷代版本紀錄
+
+## 版本資訊
 - 版本名稱：v1.15.107
 - 版本代碼：versionCode 140, versionName "1.15.107"
 - 發布類型：正式版本 (Release)

@@ -1487,13 +1487,12 @@ class AutomationEngine private constructor(private val context: Context) {
                     delay(400)
                     return
                 }
-                val closeBtn = if (bingoDialogCloseAttempts == 5) {
-                    // 第 5 次嘗試點擊白底面板上方半透明黑幕遮罩區 (x=50%, y=5.5%)
-                    Rect((sw * 0.40f).toInt(), (sh * 0.045f).toInt(), (sw * 0.60f).toInt(), (sh * 0.068f).toInt())
-                } else {
-                    bingoTask.findCloseButton(ocrItems, sw, sh)
-                        ?: bingoTask.getCloseButtonBounds(sw, sh, ocrItems, screenBitmap, attempt = bingoDialogCloseAttempts)
+                // 避免第 5 次嘗試誤落中央動態島正下方硬禁區 (x=40%..60%, y=4.5%..6.8%)，改先安全返回並維持右上角尋跡
+                if (bingoDialogCloseAttempts == 5) {
+                    service.safeNavigateBack(minIntervalMs = 400L, allowInGame = true)
                 }
+                val closeBtn = bingoTask.findCloseButton(ocrItems, sw, sh)
+                    ?: bingoTask.getCloseButtonBounds(sw, sh, ocrItems, screenBitmap, attempt = bingoDialogCloseAttempts)
                 appendLog("[賓果] 每日賓果已完成，點擊右上角 (X) 關閉視窗 (嘗試: $bingoDialogCloseAttempts/5)")
                 FloatingOverlayService.clickWithOverlayPassthrough(closeBtn) {
                     service.clickRect(closeBtn, allowTopSafeZone = true)
@@ -1604,11 +1603,11 @@ class AutomationEngine private constructor(private val context: Context) {
                     delay(400)
                     return
                 }
-                val closeBtn = if (missionDialogCloseAttempts == 5) {
-                    Rect((sw * 0.40f).toInt(), (sh * 0.045f).toInt(), (sw * 0.60f).toInt(), (sh * 0.068f).toInt())
-                } else {
-                    missionTask.getCloseButtonBounds(sw, sh, ocrItems, screenBitmap, attempt = missionDialogCloseAttempts)
+                // 避免第 5 次嘗試誤落中央動態島正下方硬禁區 (x=40%..60%, y=4.5%..6.8%)，改先安全返回並維持右上角尋跡
+                if (missionDialogCloseAttempts == 5) {
+                    service.safeNavigateBack(minIntervalMs = 400L, allowInGame = true)
                 }
+                val closeBtn = missionTask.getCloseButtonBounds(sw, sh, ocrItems, screenBitmap, attempt = missionDialogCloseAttempts)
                 FloatingOverlayService.clickWithOverlayPassthrough(closeBtn) {
                     service.clickRect(closeBtn, allowTopSafeZone = true)
                 }
@@ -4075,7 +4074,7 @@ class AutomationEngine private constructor(private val context: Context) {
         val isWinResultBlockingAd = adElapsed >= 10 &&
             AppConfig.isGamePackage(service.getForegroundPackageName()) &&
             lotteryTask.isLotteryWinResultScreen(ocrItems, sh, screenBitmap) &&
-            (lotteryTask.hasBackgroundAdBehindLotteryResult(ocrItems, sh) || currentPhase == PatrolPhase.LOTTERY)
+            lotteryTask.hasBackgroundAdBehindLotteryResult(ocrItems, sh)
         if (isWinResultBlockingAd) {
             val resultCloseBtn = lotteryTask.findLotteryResultCloseButton(screenBitmap, ocrItems)
             if (resultCloseBtn != null) {

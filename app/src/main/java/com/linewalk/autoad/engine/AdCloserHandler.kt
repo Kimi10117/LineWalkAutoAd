@@ -3042,7 +3042,7 @@ class AdCloserHandler(
             )) || (cy in (sh * 0.35f).toInt()..(sh * 0.88f).toInt() && (
                 t.contains("BINGO") || t.contains("今日上限") || t.contains("COMPLETE") ||
                 t.contains("50張") || t.contains("抽1次") || t.contains("免費抽") ||
-                t.contains("抽抽樂") || t.contains("中獎") || t.contains("獲得票券") || t.contains("獲得金幣")
+                t.contains("抽抽樂") || t.contains("中獎") || t.contains("中奬") || t.contains("分享給好友") || t.contains("獲得票券") || t.contains("獲得金幣")
             )) || (cy > sh * 0.88f && (
                 t == "集點" || t == "好友" || t == "使用" || t == "精選"
             ))
