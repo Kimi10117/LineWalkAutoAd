@@ -102,46 +102,42 @@ jobs:
       - name: Update Tag and Publish APK to GitHub Releases
         run: |
           git tag -f latest-apk
-          git tag -f v1.15.108
+          git tag -f v1.15.109
           git push -f origin latest-apk || true
-          git push -f origin v1.15.108 || true
+          git push -f origin v1.15.109 || true
 
       - name: Publish APK to GitHub Releases (latest-apk)
         uses: softprops/action-gh-release@v2
         with:
             tag_name: latest-apk
-            name: "散步趣助手 v1.15.108 (載入中誤判修復、抽抽樂x1獲票還原、宣傳廣告ROI收斂與動態島禁區移除 - Run #${{ github.run_number }})"
+            name: "散步趣助手 v1.15.109 (跨廣告幾何X晚段冷卻、防誤點糖果跳過鈕與早期空白skip-close保護 - Run #${{ github.run_number }})"
             body: |
-              **散步趣助手 v1.15.108 (Run #${{ github.run_number }}) - 載入中誤判修復、抽抽樂x1獲票還原、宣傳廣告ROI收斂與動態島禁區移除 (相容歷代版本 v1.15.107, v1.15.106, v1.15.105, v1.15.104, v1.15.103, v1.15.102, v1.15.101, v1.15.100, v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
-              1. **【廣告載入中誤判錯誤彈窗修復】**：
-                 - 區分正常載入覆蓋層文案（「請嘗試重新啟動應用程式」）與真實錯誤彈窗（「將重新啟動應用程式」／「無法讀取資料」），消除每日賓果 4/4 次廣告載入誤觸 `[錯誤/網路]` 退避。
-              2. **【抽抽樂正常中獎結果還原 x1 獲票流程】**：
-                 - 移除 `handleAdWatching` Step `0B` 中的 `|| currentPhase == PatrolPhase.LOTTERY` 條件，僅於實際存在背景廣告特徵時才直接關閉前景中獎彈窗；並於 `isGameScreenVisible` 補上 `中奬`、`分享給好友` 以平順切回 `IN_GAME_SCAN`。
-              3. **【LINE 宣傳廣告右上角 X 搜尋區收斂】**：
-                 - 將 `findLineInHousePromoCloseButton` 幾何搜尋 ROI 收斂至 `x=84%..98.5%, y<=14%`，避免誤點圖面內側假交叉 `(847, 403)`。
-              4. **【賓果與任務視窗第 5 次關閉避開動態島禁區】**：
-                 - 移除中央動態島 `Rect(40%..60%, 4.5%..6.8%)`，改先呼叫 `safeNavigateBack(minIntervalMs = 400L, allowInGame = true)` 並沿用右上角關閉鈕尋跡。
-              5. **【測試與建置驗證】**：
-                 - 新增 `V1_15_108SimulationTest`（4 項測試），目標範圍單元測試 30 套件 137 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 141 / versionName 1.15.108，完整保留歷代 APK 與發布紀錄）。
+              **散步趣助手 v1.15.109 (Run #${{ github.run_number }}) - 跨廣告幾何X晚段冷卻、防誤點糖果跳過鈕與早期空白skip-close保護 (相容歷代版本 v1.15.108, v1.15.107, v1.15.106, v1.15.105, v1.15.104, v1.15.103, v1.15.102, v1.15.101, v1.15.100, v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
+              1. **【跨廣告幾何 X 晚段誤觸冷卻延伸】**：
+                 - `CrossAdGeoRedirect` 記錄跳轉當下 `elapsedSec`；同一幾何 `X` 於 10 分鐘內跨 2 支廣告在晚段（`>=35s`）跳轉後持續抑制至整支廣告結束，杜絕重複跳轉 `com.android.chrome`。
+              2. **【防誤點遊戲糖果「跳過廣告」鈕】**：
+                 - `AD_WATCHING` Step `4B` 偵測前景為遊戲本體且 `OCR[跳過廣告]` 位於中央下半部（`x=22%..78%`, `y=52%..86%`）時，立即回傳 `ReturnedToGame(null, "已回到散步趣領獎彈窗")`。
+              3. **【早期空白標籤 `skip-close` 節點保護】**：
+                 - `isEarlyInertInmobiNode` 同步保護空白文字／描述之泛型 `skip-close` 節點，前 `12s` 無獎勵完成提示時略過，滿 `12s` 或已獲獎勵即正常點擊。
+              4. **【測試與建置驗證】**：
+                 - 新增 `V1_15_109SimulationTest`（3 項測試），目標範圍單元測試 31 套件 140 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 142 / versionName 1.15.109，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false
 
-      - name: Publish Versioned APK to GitHub Releases (v1.15.108)
+      - name: Publish Versioned APK to GitHub Releases (v1.15.109)
         uses: softprops/action-gh-release@v2
         with:
-            tag_name: v1.15.108
-            name: "散步趣助手 v1.15.108 (載入中誤判修復、抽抽樂x1獲票還原、宣傳廣告ROI收斂與動態島禁區移除)"
+            tag_name: v1.15.109
+            name: "散步趣助手 v1.15.109 (跨廣告幾何X晚段冷卻、防誤點糖果跳過鈕與早期空白skip-close保護)"
             body: |
-              **散步趣助手 v1.15.108 (Run #${{ github.run_number }}) - 載入中誤判修復、抽抽樂x1獲票還原、宣傳廣告ROI收斂與動態島禁區移除**
-              1. **【廣告載入中誤判錯誤彈窗修復】**：
-                 - 區分正常載入覆蓋層文案（「請嘗試重新啟動應用程式」）與真實錯誤彈窗（「將重新啟動應用程式」／「無法讀取資料」），消除每日賓果 4/4 次廣告載入誤觸 `[錯誤/網路]` 退避。
-              2. **【抽抽樂正常中獎結果還原 x1 獲票流程】**：
-                 - 移除 `handleAdWatching` Step `0B` 中的 `|| currentPhase == PatrolPhase.LOTTERY` 條件，僅於實際存在背景廣告特徵時才直接關閉前景中獎彈窗；並於 `isGameScreenVisible` 補上 `中奬`、`分享給好友` 以平順切回 `IN_GAME_SCAN`。
-              3. **【LINE 宣傳廣告右上角 X 搜尋區收斂】**：
-                 - 將 `findLineInHousePromoCloseButton` 幾何搜尋 ROI 收斂至 `x=84%..98.5%, y<=14%`，避免誤點圖面內側假交叉 `(847, 403)`。
-              4. **【賓果與任務視窗第 5 次關閉避開動態島禁區】**：
-                 - 移除中央動態島 `Rect(40%..60%, 4.5%..6.8%)`，改先呼叫 `safeNavigateBack(minIntervalMs = 400L, allowInGame = true)` 並沿用右上角關閉鈕尋跡。
-              5. **【測試與建置驗證】**：
-                 - 新增 `V1_15_108SimulationTest`（4 項測試），目標範圍單元測試 30 套件 137 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 141 / versionName 1.15.108，完整保留歷代 APK 與發布紀錄）。
+              **散步趣助手 v1.15.109 (Run #${{ github.run_number }}) - 跨廣告幾何X晚段冷卻、防誤點糖果跳過鈕與早期空白skip-close保護**
+              1. **【跨廣告幾何 X 晚段誤觸冷卻延伸】**：
+                 - `CrossAdGeoRedirect` 記錄跳轉當下 `elapsedSec`；同一幾何 `X` 於 10 分鐘內跨 2 支廣告在晚段（`>=35s`）跳轉後持續抑制至整支廣告結束，杜絕重複跳轉 `com.android.chrome`。
+              2. **【防誤點遊戲糖果「跳過廣告」鈕】**：
+                 - `AD_WATCHING` Step `4B` 偵測前景為遊戲本體且 `OCR[跳過廣告]` 位於中央下半部（`x=22%..78%`, `y=52%..86%`）時，立即回傳 `ReturnedToGame(null, "已回到散步趣領獎彈窗")`。
+              3. **【早期空白標籤 `skip-close` 節點保護】**：
+                 - `isEarlyInertInmobiNode` 同步保護空白文字／描述之泛型 `skip-close` 節點，前 `12s` 無獎勵完成提示時略過，滿 `12s` 或已獲獎勵即正常點擊。
+              4. **【測試與建置驗證】**：
+                 - 新增 `V1_15_109SimulationTest`（3 項測試），目標範圍單元測試 31 套件 140 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 142 / versionName 1.15.109，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false

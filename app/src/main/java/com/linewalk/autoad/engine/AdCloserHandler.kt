@@ -94,7 +94,12 @@ class AdCloserHandler(
     private var visualRepeatBlacklistPoint: Point? = null
     private var phaseUpgradeExplicitOcrClickCount: Int = 0
     private var nextAdPodGraceExtended: Boolean = false
-    private data class CrossAdGeoRedirect(val normX: Float, val normY: Float, val timestampMs: Long)
+    private data class CrossAdGeoRedirect(
+        val normX: Float,
+        val normY: Float,
+        val timestampMs: Long,
+        val elapsedSec: Int = 0
+    )
     private val redirectPointCounts = mutableListOf<Point>()
     private val clickedHistory = mutableListOf<Point>()
     private val cornerOcrXClickHistory = mutableListOf<Point>()
@@ -257,7 +262,9 @@ class AdCloserHandler(
         val expectedSkipOrHighConf = isExpectedSkipLabel(lastClickedAdLabel) || isHighConfidenceAdTarget(lastClickedAdLabel)
         if (pt != null && isGeoXTarget(lastClickedAdLabel) && sw > 0 && sh > 0) {
             crossAdGeoRedirectHistory.removeAll { now - it.timestampMs > 600_000L }
-            crossAdGeoRedirectHistory.add(CrossAdGeoRedirect(pt.x.toFloat() / sw, pt.y.toFloat() / sh, now))
+            crossAdGeoRedirectHistory.add(
+                CrossAdGeoRedirect(pt.x.toFloat() / sw, pt.y.toFloat() / sh, now, getElapsedSeconds())
+            )
         }
         if (pt != null) {
             redirectPointCounts.add(pt)
@@ -1243,7 +1250,7 @@ class AdCloserHandler(
             blacklistedCoord = ::isInvalidOrBlacklisted,
             isFullScreenAd = true
         )?.takeIf { node ->
-            if (isEarlyInertInmobiNode(node, elapsedSec)) {
+            if (isEarlyInertInmobiNode(node, elapsedSec, rewardGranted = rewardGrantedOcr != null)) {
                 return@takeIf false
             }
             val txt = node.text?.toString().orEmpty()
@@ -1363,6 +1370,13 @@ class AdCloserHandler(
         if (validSkipOcr != null) {
             val skipCx = validSkipOcr.bounds.centerX()
             val skipCy = validSkipOcr.bounds.centerY()
+            val normX = skipCx.toFloat() / sw
+            val normY = skipCy.toFloat() / sh
+            val compactSkipText = validSkipOcr.text.replace(" ", "")
+            // 嚴格防護：自外部商店拉回遊戲本體後仍保留 AD_WATCHING 時，避免把領獎彈窗中央下半部的糖果 [跳過廣告] 誤當成廣告略過鈕點擊
+            if (isGame && !isAd && compactSkipText == "跳過廣告" && normX in 0.22f..0.78f && normY in 0.52f..0.86f) {
+                return AdStepResult.ReturnedToGame(null, "已回到散步趣領獎彈窗")
+            }
             val normalAllowed = !isInvalidOrBlacklisted(skipCx, skipCy)
             val upgradeAllowed = !normalAllowed && canBypassEarlyVisualSkipBlacklist(skipCx, skipCy, elapsedSec)
             if (normalAllowed || upgradeAllowed) {
@@ -1714,7 +1728,7 @@ class AdCloserHandler(
 
         // 6. 第一層辨識：檢查無障礙節點樹是否有一般廣告關閉節點 (非略過按鈕，如頂部角落 X 節點)
         val closeNode = nodeInspector.findAdCloseNode(rootNode, sw, sh, ::isInvalidOrBlacklisted, isFullScreenAd = true)
-        if (closeNode != null && !isEarlyInertInmobiNode(closeNode, elapsedSec)) {
+        if (closeNode != null && !isEarlyInertInmobiNode(closeNode, elapsedSec, rewardGranted = rewardGrantedOcr != null)) {
             if (isCoupangAd && closeNode.bounds.centerY() < (sh * 0.088f).toInt() && closeNode.bounds.centerX() > (sw * 0.78f).toInt()) {
                 val coupangCircle = templateMatcher.detectCornerGrayCircleCloseX(screenBitmap) { x, y ->
                     y <= closeNode.bounds.centerY() + (sh * 0.012f).toInt() ||
@@ -2568,15 +2582,18 @@ class AdCloserHandler(
     }
 
     internal fun isCrossAdGeoXCoolingDown(x: Int, y: Int, elapsedSec: Int): Boolean {
-        if (elapsedSec >= 35 || currentScreenWidth <= 0 || currentScreenHeight <= 0) return false
+        if (currentScreenWidth <= 0 || currentScreenHeight <= 0) return false
         val now = System.currentTimeMillis()
         crossAdGeoRedirectHistory.removeAll { now - it.timestampMs > 600_000L }
         val nx = x.toFloat() / currentScreenWidth
         val ny = y.toFloat() / currentScreenHeight
-        val hits = crossAdGeoRedirectHistory.count {
+        val matching = crossAdGeoRedirectHistory.filter {
             hypot((it.normX - nx).toDouble(), (it.normY - ny).toDouble()) < 0.06
         }
-        return hits >= 2
+        if (matching.size < 2) return false
+        if (elapsedSec < 35) return true
+        val lateHits = matching.count { it.elapsedSec >= 35 }
+        return lateHits >= 2 && elapsedSec < getEffectiveWatchdogLimitSec(config.maxAdWaitSeconds)
     }
 
     private fun isGeoXTarget(label: String?): Boolean {
@@ -2590,12 +2607,18 @@ class AdCloserHandler(
 
     private fun isEarlyInertInmobiNode(
         node: com.linewalk.autoad.vision.MatchedNode,
-        elapsedSec: Int
+        elapsedSec: Int,
+        rewardGranted: Boolean = false
     ): Boolean {
-        return node.viewId?.contains("inmobi_enhanced_skip_close_btn", ignoreCase = true) == true &&
-            node.text.isNullOrBlank() &&
-            node.contentDesc.isNullOrBlank() &&
-            elapsedSec < 14
+        if (rewardGranted) return false
+        val vid = node.viewId ?: return false
+        val isBlankLabel = node.text.isNullOrBlank() && node.contentDesc.isNullOrBlank()
+        if (!isBlankLabel) return false
+        val isInmobiEnhanced = vid.contains("inmobi_enhanced_skip_close_btn", ignoreCase = true)
+        val isGenericSkipClose = vid.equals("skip-close", ignoreCase = true) ||
+            vid.endsWith("/skip-close", ignoreCase = true) ||
+            vid.endsWith(":id/skip-close", ignoreCase = true)
+        return (isInmobiEnhanced && elapsedSec < 14) || (isGenericSkipClose && elapsedSec < 12)
     }
 
     private fun isHighConfidenceAdTarget(label: String?): Boolean {

@@ -1,6 +1,35 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
+- 版本名稱：v1.15.109
+- 版本代碼：versionCode 142, versionName "1.15.109"
+- 發布類型：正式版本 (Release)
+
+---
+
+## 概述
+本版本依據 `Flip 5 (SM-F731N)` 三份新增 `v1.15.108` 實機診斷日誌（其中兩份長測分別為 52 輪／45 廣告與 8 輪／15 廣告，全程零強退、零外部跳轉、零攔截；第三份 `20261226_191047` 命中第三方聯播網廣告情境）進行分析，並完成 3 項精準防護修正：
+
+> 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
+
+---
+
+## 主要更新內容
+
+### 1. 延伸跨廣告幾何 `X` 晚段誤觸冷卻（防連跳 `com.android.chrome`）
+- **`AdCloserHandler`（`CrossAdGeoRedirect` / `markRecentRedirect` / `isCrossAdGeoXCoolingDown`）**：新增記錄觸發跳轉時的 `elapsedSec`；當同位置幾何 `X` 在 10 分鐘內跨 2 支廣告於晚段（`elapsedSec >= 35`）觸發外部跳轉後，冷卻抑制延伸覆蓋至整支廣告結束（`< getEffectiveWatchdogLimitSec(config.maxAdWaitSeconds)`），消除 `37s..57s` 重複誤點假幾何 `X` 跳轉瀏覽器。早段誤觸仍維持於 `35s` 解除之相容契約。
+
+### 2. 防止 `AD_WATCHING` Step `4B` 誤點遊戲領獎彈窗糖果「跳過廣告」鈕
+- **`AdCloserHandler`（Step `4B`）**：從外部商店拉回遊戲本體後仍保留 `AD_WATCHING` 狀態時，若 `OCR[跳過廣告]` 位於遊戲前景且落於中央下半部（`x=22%..78%`, `y=52%..86%`），嚴禁當成廣告略過鈕點擊，改立即回傳 `ReturnedToGame(null, "已回到散步趣領獎彈窗")` 交由 `IN_GAME_SCAN` 正常處理。
+
+### 3. 保護早期空白標籤 `Node[id=skip-close]` 節點（防誤觸跳轉蝦皮與回桌面）
+- **`AdCloserHandler`（`isEarlyInertInmobiNode` / Step `4A` / Step `6`）**：擴充涵蓋空白文字與空白 `contentDescription` 之泛型 `skip-close` 節點，於前 `12s` 且尚無獎勵完成文字時略過不點；滿 `12s`、已獲獎勵或具備明確文字／描述時仍正常點擊。
+
+---
+
+## 歷代版本紀錄
+
+## 版本資訊
 - 版本名稱：v1.15.108
 - 版本代碼：versionCode 141, versionName "1.15.108"
 - 發布類型：正式版本 (Release)
