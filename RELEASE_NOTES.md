@@ -1,6 +1,35 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
+- 版本名稱：v1.15.110
+- 版本代碼：versionCode 143, versionName "1.15.110"
+- 發布類型：正式版本 (Release)
+
+---
+
+## 概述
+本版本依據 `Flip 5 (SM-F731N)` 兩份 `v1.15.109` 實機診斷日誌（`20261227_114553`：23 輪／11 廣告全程零異常；`20261229_012607`：75 輪／45 廣告全程零強退、零外部跳轉、零手勢攔截，但於 `23:35:49–23:53:19` 發生 18 分鐘、連續 461 次「巡邏起始於【好友】分頁」死鎖）進行根因修復，共解決 3 項連動缺陷：
+
+> 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
+
+---
+
+## 主要更新內容
+
+### 1. 修復 `B5`「巡邏起始於【好友】分頁」無斷路器死鎖
+- **`AutomationEngine`（`friendsReturnMainAttempts` / `B5`）**：新增階梯式離開好友分頁斷路器，第 1–3 次點擊底部【集點】；第 4–6 次改先派發 `safeNavigateBack(minIntervalMs = 400L, allowInGame = true)` 解除前景遮擋（第 5 次額外點擊右上角抽屜關閉備援）再嘗試【集點】；第 7 次執行返回與點擊後歸零計數，杜絕連點 461 次死循環。並於 `stop()`、輪次重設、`B4` 及離開好友頁時確實歸零。
+
+### 2. 修復 `friendGiftOpenDrawerTicks == 3` 點完禮物盒未等待即結束輪次之競態
+- **`AutomationEngine`（`handleFriendsPage`）**：改為先檢查 `friendGiftOpenDrawerTicks >= 3` 才標記 `isReceiveGiftCompleted = true` 並結束輪次（且不補點第 4 次禮物盒）；第 3 次點擊右上角【禮物盒】後保留 `delay(600)` 讓下一輪 `B4` 偵測剛開啟的【禮物】抽屜。並補齊所有 `getBottomMainTabRect()` 之 `screenBitmap` 傳參。
+
+### 3. 收斂 `22:9` 長螢幕【禮物】抽屜底層排除區 Y 帶
+- **`ReceiveGiftTask`（`isReceiveGiftDialogOpen`）**：將 `hasUnderlyingMiddleContent` 排除區由 `cy in 0.16f..0.55f` 收斂至 `cy in 0.28f..0.58f`，避免 `22:9` 螢幕開啟抽屜時上緣（`y=16%..22%`）透出的變暗「好友排行榜／查看階層／禮物次數」誤否決抽屜標題。
+
+---
+
+## 歷代版本紀錄
+
+## 版本資訊
 - 版本名稱：v1.15.109
 - 版本代碼：versionCode 142, versionName "1.15.109"
 - 發布類型：正式版本 (Release)

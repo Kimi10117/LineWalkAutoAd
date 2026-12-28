@@ -165,7 +165,7 @@ class ReceiveGiftTask {
         val hasUnderlyingMiddleContent = ocrItems.any { item ->
             val cy = item.bounds.centerY().toFloat() / effectiveSh
             val t = item.text.replace(" ", "")
-            cy in 0.16f..0.55f && (
+            cy in 0.28f..0.58f && (
                 t.contains("好友排行榜") ||
                 t.contains("參加排行榜") ||
                 t.contains("查看階層") ||

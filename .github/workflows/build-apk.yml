@@ -102,42 +102,42 @@ jobs:
       - name: Update Tag and Publish APK to GitHub Releases
         run: |
           git tag -f latest-apk
-          git tag -f v1.15.109
+          git tag -f v1.15.110
           git push -f origin latest-apk || true
-          git push -f origin v1.15.109 || true
+          git push -f origin v1.15.110 || true
 
       - name: Publish APK to GitHub Releases (latest-apk)
         uses: softprops/action-gh-release@v2
         with:
             tag_name: latest-apk
-            name: "散步趣助手 v1.15.109 (跨廣告幾何X晚段冷卻、防誤點糖果跳過鈕與早期空白skip-close保護 - Run #${{ github.run_number }})"
+            name: "散步趣助手 v1.15.110 (修復好友分頁返回死鎖、禮物盒開啟等待競態與22:9抽屜辨識 - Run #${{ github.run_number }})"
             body: |
-              **散步趣助手 v1.15.109 (Run #${{ github.run_number }}) - 跨廣告幾何X晚段冷卻、防誤點糖果跳過鈕與早期空白skip-close保護 (相容歷代版本 v1.15.108, v1.15.107, v1.15.106, v1.15.105, v1.15.104, v1.15.103, v1.15.102, v1.15.101, v1.15.100, v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
-              1. **【跨廣告幾何 X 晚段誤觸冷卻延伸】**：
-                 - `CrossAdGeoRedirect` 記錄跳轉當下 `elapsedSec`；同一幾何 `X` 於 10 分鐘內跨 2 支廣告在晚段（`>=35s`）跳轉後持續抑制至整支廣告結束，杜絕重複跳轉 `com.android.chrome`。
-              2. **【防誤點遊戲糖果「跳過廣告」鈕】**：
-                 - `AD_WATCHING` Step `4B` 偵測前景為遊戲本體且 `OCR[跳過廣告]` 位於中央下半部（`x=22%..78%`, `y=52%..86%`）時，立即回傳 `ReturnedToGame(null, "已回到散步趣領獎彈窗")`。
-              3. **【早期空白標籤 `skip-close` 節點保護】**：
-                 - `isEarlyInertInmobiNode` 同步保護空白文字／描述之泛型 `skip-close` 節點，前 `12s` 無獎勵完成提示時略過，滿 `12s` 或已獲獎勵即正常點擊。
+              **散步趣助手 v1.15.110 (Run #${{ github.run_number }}) - 修復好友分頁返回死鎖、禮物盒開啟等待競態與22:9抽屜辨識 (相容歷代版本 v1.15.109, v1.15.108, v1.15.107, v1.15.106, v1.15.105, v1.15.104, v1.15.103, v1.15.102, v1.15.101, v1.15.100, v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
+              1. **【好友分頁返回【集點】階梯式斷路器】**：
+                 - `B5` 新增 `friendsReturnMainAttempts`，連續點擊【集點】達 4–6 次改派發安全返回鍵解除遮擋（第 5 次加點右上角抽屜關閉備援），第 7 次脫困並歸零計數，杜絕連點 461 次死循環。
+              2. **【第 3 次點擊【禮物盒】等待競態修復】**：
+                 - `handleFriendsPage` 改為先判斷 `friendGiftOpenDrawerTicks >= 3` 才結束輪次，確保第 3 次點擊禮物盒後留出等待供 `B4` 偵測抽屜，不再搶先完成輪次。
+              3. **【22:9 長螢幕【禮物】抽屜辨識修正】**：
+                 - `ReceiveGiftTask.isReceiveGiftDialogOpen` 底層排除區由 `y=16%..55%` 收斂至 `y=28%..58%`，避免抽屜上緣露出變暗好友標題造成誤否決。
               4. **【測試與建置驗證】**：
-                 - 新增 `V1_15_109SimulationTest`（3 項測試），目標範圍單元測試 31 套件 140 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 142 / versionName 1.15.109，完整保留歷代 APK 與發布紀錄）。
+                 - 新增 `V1_15_110SimulationTest`（3 項測試），目標範圍單元測試 32 套件 143 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 143 / versionName 1.15.110，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false
 
-      - name: Publish Versioned APK to GitHub Releases (v1.15.109)
+      - name: Publish Versioned APK to GitHub Releases (v1.15.110)
         uses: softprops/action-gh-release@v2
         with:
-            tag_name: v1.15.109
-            name: "散步趣助手 v1.15.109 (跨廣告幾何X晚段冷卻、防誤點糖果跳過鈕與早期空白skip-close保護)"
+            tag_name: v1.15.110
+            name: "散步趣助手 v1.15.110 (修復好友分頁返回死鎖、禮物盒開啟等待競態與22:9抽屜辨識)"
             body: |
-              **散步趣助手 v1.15.109 (Run #${{ github.run_number }}) - 跨廣告幾何X晚段冷卻、防誤點糖果跳過鈕與早期空白skip-close保護**
-              1. **【跨廣告幾何 X 晚段誤觸冷卻延伸】**：
-                 - `CrossAdGeoRedirect` 記錄跳轉當下 `elapsedSec`；同一幾何 `X` 於 10 分鐘內跨 2 支廣告在晚段（`>=35s`）跳轉後持續抑制至整支廣告結束，杜絕重複跳轉 `com.android.chrome`。
-              2. **【防誤點遊戲糖果「跳過廣告」鈕】**：
-                 - `AD_WATCHING` Step `4B` 偵測前景為遊戲本體且 `OCR[跳過廣告]` 位於中央下半部（`x=22%..78%`, `y=52%..86%`）時，立即回傳 `ReturnedToGame(null, "已回到散步趣領獎彈窗")`。
-              3. **【早期空白標籤 `skip-close` 節點保護】**：
-                 - `isEarlyInertInmobiNode` 同步保護空白文字／描述之泛型 `skip-close` 節點，前 `12s` 無獎勵完成提示時略過，滿 `12s` 或已獲獎勵即正常點擊。
+              **散步趣助手 v1.15.110 (Run #${{ github.run_number }}) - 修復好友分頁返回死鎖、禮物盒開啟等待競態與22:9抽屜辨識**
+              1. **【好友分頁返回【集點】階梯式斷路器】**：
+                 - `B5` 新增 `friendsReturnMainAttempts`，連續點擊【集點】達 4–6 次改派發安全返回鍵解除遮擋（第 5 次加點右上角抽屜關閉備援），第 7 次脫困並歸零計數，杜絕連點 461 次死循環。
+              2. **【第 3 次點擊【禮物盒】等待競態修復】**：
+                 - `handleFriendsPage` 改為先判斷 `friendGiftOpenDrawerTicks >= 3` 才結束輪次，確保第 3 次點擊禮物盒後留出等待供 `B4` 偵測抽屜，不再搶先完成輪次。
+              3. **【22:9 長螢幕【禮物】抽屜辨識修正】**：
+                 - `ReceiveGiftTask.isReceiveGiftDialogOpen` 底層排除區由 `y=16%..55%` 收斂至 `y=28%..58%`，避免抽屜上緣露出變暗好友標題造成誤否決。
               4. **【測試與建置驗證】**：
-                 - 新增 `V1_15_109SimulationTest`（3 項測試），目標範圍單元測試 31 套件 140 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 142 / versionName 1.15.109，完整保留歷代 APK 與發布紀錄）。
+                 - 新增 `V1_15_110SimulationTest`（3 項測試），目標範圍單元測試 32 套件 143 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 143 / versionName 1.15.110，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false

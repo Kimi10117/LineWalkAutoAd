@@ -210,6 +210,7 @@ class AutomationEngine private constructor(private val context: Context) {
     private var friendGiftOpenDrawerTicks = 0
     private var friendGiftDialogRetryCount = 0
     internal var friendTabOpenAttempts = 0
+    internal var friendsReturnMainAttempts = 0
     private var pendingGiftButtonClickPoint: android.graphics.Point? = null
     internal val claimedBingoColumns = mutableSetOf<Int>()
     internal val bingoColumnRetryCount = mutableMapOf<Int, Int>()
@@ -425,6 +426,7 @@ class AutomationEngine private constructor(private val context: Context) {
         friendGiftOpenDrawerTicks = 0
         friendGiftDialogRetryCount = 0
         friendTabOpenAttempts = 0
+        friendsReturnMainAttempts = 0
         pendingGiftButtonClickPoint = null
         friendGiftTask.resetSession()
         currentPhaseEmptyTicks = 0
@@ -489,6 +491,7 @@ class AutomationEngine private constructor(private val context: Context) {
         resetClickCircuitBreaker()
         consecutiveNetworkErrorCount = 0
         consecutiveWatchdogTimeouts = 0
+        friendsReturnMainAttempts = 0
         inGameLinePromoRetryCount = 0
         syntheticRewardModalSuppressUntilMs = 0L
         lastLotteryDrawAction = null
@@ -1628,6 +1631,7 @@ class AutomationEngine private constructor(private val context: Context) {
         // B4. 檢查是否正在「接收禮物」彈窗
         if (receiveGiftTask.isReceiveGiftDialogOpen(ocrItems, sh)) {
             nonGameScreenTicks = 0
+            friendsReturnMainAttempts = 0
             val hasGifts = receiveGiftTask.findNextClaimGiftButton(screenBitmap, ocrItems) != null
             if (isReceiveGiftCompleted && !hasGifts) {
                 currentPhase = getNextPhase(PatrolPhase.RECEIVE_GIFT)
@@ -1690,10 +1694,13 @@ class AutomationEngine private constructor(private val context: Context) {
 
         // B5. 檢查是否正在底部導覽列「好友」頁面
         if (friendGiftTask.isFriendsPage(ocrItems, sh)) {
-            nonGameScreenTicks = 0
+            if (friendsReturnMainAttempts < 7) {
+                nonGameScreenTicks = 0
+            }
             friendTabOpenAttempts = 0
             if (isFriendGiftCompleted && isReceiveGiftCompleted) {
-                val mainTabBtn = friendGiftTask.getBottomMainTabRect(sw, sh, ocrItems)
+                friendsReturnMainAttempts = 0
+                val mainTabBtn = friendGiftTask.getBottomMainTabRect(sw, sh, ocrItems, screenBitmap)
                 appendLog("[完成] 好友送禮與收禮皆已完成，點擊底部【集點】返回首頁並啟動下一輪巡邏！")
                 FloatingOverlayService.clickWithOverlayPassthrough(mainTabBtn) {
                     service.clickRect(mainTabBtn)
@@ -1702,17 +1709,53 @@ class AutomationEngine private constructor(private val context: Context) {
                 return
             }
             if (currentPhase != PatrolPhase.FRIEND_GIFT && currentPhase != PatrolPhase.RECEIVE_GIFT) {
-                appendLog("[切換] 巡邏起始於【好友】分頁，先切換回底部【集點】以執行【首頁(移動)】巡邏！")
-                updateDetail("[切換] 切換回集點首頁...", "[切換] 回首頁...")
-                val mainTabBtn = friendGiftTask.getBottomMainTabRect(sw, sh, ocrItems)
-                FloatingOverlayService.clickWithOverlayPassthrough(mainTabBtn) {
-                    service.clickRect(mainTabBtn)
+                friendsReturnMainAttempts++
+                val mainTabBtn = friendGiftTask.getBottomMainTabRect(sw, sh, ocrItems, screenBitmap)
+                when {
+                    friendsReturnMainAttempts <= 3 -> {
+                        appendLog("[切換] 巡邏起始於【好友】分頁，先切換回底部【集點】以執行【首頁(移動)】巡邏！")
+                        updateDetail("[切換] 切換回集點首頁...", "[切換] 回首頁...")
+                        FloatingOverlayService.clickWithOverlayPassthrough(mainTabBtn) {
+                            service.clickRect(mainTabBtn)
+                        }
+                        delay(600)
+                    }
+                    friendsReturnMainAttempts <= 6 -> {
+                        appendLog("[斷路器] 連續切換回底部【集點】達 $friendsReturnMainAttempts 次無效，改發送安全返回鍵關閉前景遮擋彈窗並嘗試返回主畫面！")
+                        updateDetail("[斷路器] 返回鍵解除遮擋 ($friendsReturnMainAttempts)...", "[斷路器] 返回主畫面...")
+                        service.safeNavigateBack(minIntervalMs = 400L, allowInGame = true)
+                        delay(450)
+                        if (friendsReturnMainAttempts == 5) {
+                            val closeBtn = receiveGiftTask.getCloseButtonBounds(sw, sh, ocrItems, screenBitmap, attempt = 1)
+                            FloatingOverlayService.clickWithOverlayPassthrough(closeBtn) {
+                                service.clickRect(closeBtn, allowTopSafeZone = true)
+                            }
+                            delay(350)
+                        }
+                        FloatingOverlayService.clickWithOverlayPassthrough(mainTabBtn) {
+                            service.clickRect(mainTabBtn)
+                        }
+                        delay(450)
+                    }
+                    else -> {
+                        appendLog("[斷路器] 離開【好友】分頁連續達 $friendsReturnMainAttempts 次受阻，發送安全返回鍵並重設分頁狀態以防死鎖！")
+                        updateDetail("[斷路器] 重設好友分頁狀態...", "[斷路器] 脫困中...")
+                        service.safeNavigateBack(minIntervalMs = 400L, allowInGame = true)
+                        delay(350)
+                        FloatingOverlayService.clickWithOverlayPassthrough(mainTabBtn) {
+                            service.clickRect(mainTabBtn)
+                        }
+                        friendsReturnMainAttempts = 0
+                        delay(500)
+                    }
                 }
-                delay(600)
                 return
             }
+            friendsReturnMainAttempts = 0
             handleFriendsPage(service, screenBitmap, ocrItems, sw, sh)
             return
+        } else {
+            friendsReturnMainAttempts = 0
         }
 
         // C. 檢查是否彈出「玩遊戲賺點數 / 免費參加」推廣宣傳頁，自動點擊底部「跳過」
@@ -2590,6 +2633,15 @@ class AutomationEngine private constructor(private val context: Context) {
         if (isFriendGiftCompleted) {
             if (config.enableReceiveGiftTask && !isReceiveGiftCompleted) {
                 currentPhase = PatrolPhase.RECEIVE_GIFT
+                if (friendGiftOpenDrawerTicks >= 3) {
+                    isReceiveGiftCompleted = true
+                    val mainTabBtn = friendGiftTask.getBottomMainTabRect(sw, sh, ocrItems, screenBitmap)
+                    FloatingOverlayService.clickWithOverlayPassthrough(mainTabBtn) {
+                        service.clickRect(mainTabBtn)
+                    }
+                    handleRoundCompletion(service)
+                    return
+                }
                 friendGiftOpenDrawerTicks++
                 appendLog("[禮物]【好友送禮】已完成，點擊右上角【禮物盒】開啟收禮視窗 ($friendGiftOpenDrawerTicks/3)！")
                 val giftBoxRect = receiveGiftTask.findHeaderGiftBox(screenBitmap, sw, sh)
@@ -2597,22 +2649,13 @@ class AutomationEngine private constructor(private val context: Context) {
                     service.clickRect(giftBoxRect, allowTopSafeZone = true)
                 }
                 updateDetail("[禮物] 送禮已完成，開啟【禮物】視窗接收禮物...", "[禮物] 開啟禮物盒...")
-                if (friendGiftOpenDrawerTicks >= 3) {
-                    isReceiveGiftCompleted = true
-                    val mainTabBtn = friendGiftTask.getBottomMainTabRect(sw, sh, ocrItems)
-                    FloatingOverlayService.clickWithOverlayPassthrough(mainTabBtn) {
-                        service.clickRect(mainTabBtn)
-                    }
-                    handleRoundCompletion(service)
-                    return
-                }
                 delay(600)
                 return
             }
 
             // 若不需要接收禮物或收禮已完成，點擊底部「集點」返回首頁並立即完成本輪巡邏，重頭開始檢查！
             friendGiftReturnHomeTicks++
-            val mainTabBtn = friendGiftTask.getBottomMainTabRect(sw, sh, ocrItems)
+            val mainTabBtn = friendGiftTask.getBottomMainTabRect(sw, sh, ocrItems, screenBitmap)
             appendLog("[完成] 好友送禮與收禮已完成，點擊底部「集點」返回首頁並啟動下一輪巡邏 ($friendGiftReturnHomeTicks)")
             FloatingOverlayService.clickWithOverlayPassthrough(mainTabBtn) {
                 service.clickRect(mainTabBtn)
@@ -2758,7 +2801,7 @@ class AutomationEngine private constructor(private val context: Context) {
             return
         } else {
             appendLog("[完成]【好友送禮】好友禮物贈送階段結束，自動點擊底部「集點」返回首頁並啟動下一輪巡邏")
-            val mainTabBtn = friendGiftTask.getBottomMainTabRect(sw, sh, ocrItems)
+            val mainTabBtn = friendGiftTask.getBottomMainTabRect(sw, sh, ocrItems, screenBitmap)
             FloatingOverlayService.clickWithOverlayPassthrough(mainTabBtn) {
                 service.clickRect(mainTabBtn)
             }
@@ -3349,6 +3392,7 @@ class AutomationEngine private constructor(private val context: Context) {
         friendGiftOpenDrawerTicks = 0
         friendGiftDialogRetryCount = 0
         friendTabOpenAttempts = 0
+        friendsReturnMainAttempts = 0
         pendingGiftButtonClickPoint = null
         friendGiftTask.resetSession()
 
@@ -3416,6 +3460,7 @@ class AutomationEngine private constructor(private val context: Context) {
             friendGiftOpenDrawerTicks = 0
             friendGiftDialogRetryCount = 0
         friendTabOpenAttempts = 0
+            friendsReturnMainAttempts = 0
             friendGiftTask.resetSession()
 
             currentTab = tabPriorityOrder.firstOrNull { it.isEnabled(config) } ?: MainTab.MOVE
