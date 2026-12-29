@@ -413,6 +413,38 @@ class AdCloserHandler(
     private var topSponsoredBottomY: Int = 0
     private var topSponsoredCenterY: Int = 0
 
+    private fun isInsideCenterNotificationIslandZone(x: Int, y: Int, sw: Int, sh: Int): Boolean {
+        val jitterMarginPx = 4
+        val minX = (sw * 0.18f).toInt() - jitterMarginPx
+        val maxX = (sw * 0.82f).toInt() + jitterMarginPx
+        val maxY = (sh * 0.085f).toInt() + jitterMarginPx
+        return x in minX..maxX && y < maxY
+    }
+
+    private fun isRejectedGenericNextOcr(item: OcrItem, sh: Int): Boolean {
+        if (sh <= 0) return false
+        val compact = item.text.trim().replace(" ", "")
+        val hasExplicitSkipOrClose = compact.contains("skip", ignoreCase = true) ||
+            compact.contains("close", ignoreCase = true) ||
+            compact.contains("略過") ||
+            compact.contains("跳過") ||
+            compact.contains("略过") ||
+            compact.contains("跳过") ||
+            compact.contains("關閉") ||
+            compact.contains("关闭") ||
+            compact.contains("スキップ") ||
+            compact.contains("閉じる")
+        if (hasExplicitSkipOrClose) return false
+        val isGenericNext = compact.contains("next", ignoreCase = true) ||
+            compact.contains("下一則") ||
+            compact.contains("下一個")
+        if (!isGenericNext) return false
+        val normY = item.bounds.centerY().toFloat() / sh
+        val hasCountdown = Regex("""\(\s*\d+\s*s\s*\)|\b\d+\s*s\b|\d+\s*秒""", RegexOption.IGNORE_CASE)
+            .containsMatchIn(item.text)
+        return hasCountdown || normY >= 0.22f
+    }
+
     internal fun isInvalidOrBlacklisted(x: Int, y: Int): Boolean {
         if (FloatingOverlayService.isInsideOverlay(x, y)) return true
         if (currentScreenHeight > 0 && currentScreenWidth > 0) {
@@ -422,10 +454,8 @@ class AdCloserHandler(
             if (currentHasThreeButtonNavBar && y >= currentEffectiveBottomY - (sh * 0.005f).toInt()) {
                 return true
             }
-            // 排除中央動態島與系統通知安全禁區 (x in 18%..82% sw, y < 8% sh) 及與服務層一致之極頂部狀態列硬禁區
-            if (x in (sw * 0.18f).toInt()..(sw * 0.82f).toInt()) {
-                if (y < (sh * 0.08f).toInt()) return true
-            }
+            // 排除中央動態島與系統通知安全禁區（與服務層閘門 4 之 y < 8.5% 對齊並含抖動餘裕）及極頂部狀態列硬禁區
+            if (isInsideCenterNotificationIslandZone(x, y, sw, sh)) return true
             val hardStatusBarCeiling = (ScreenViewportCalibrator.getStatusBarSafeHeight(sw, sh) * 0.85f)
                 .coerceAtLeast(sh * 0.028f)
             if (y < hardStatusBarCeiling) return true
@@ -499,7 +529,7 @@ class AdCloserHandler(
             if (currentHasThreeButtonNavBar && y >= currentEffectiveBottomY - (sh * 0.005f).toInt()) {
                 return true
             }
-            if (x in (sw * 0.18f).toInt()..(sw * 0.82f).toInt() && y < (sh * 0.08f).toInt()) {
+            if (isInsideCenterNotificationIslandZone(x, y, sw, sh)) {
                 return true
             }
             val hardStatusBarCeiling = (ScreenViewportCalibrator.getStatusBarSafeHeight(sw, sh) * 0.85f)
@@ -545,7 +575,7 @@ class AdCloserHandler(
             if (currentHasThreeButtonNavBar && y >= currentEffectiveBottomY - (sh * 0.005f).toInt()) {
                 return false
             }
-            if (x in (sw * 0.18f).toInt()..(sw * 0.82f).toInt() && y < (sh * 0.08f).toInt()) {
+            if (isInsideCenterNotificationIslandZone(x, y, sw, sh)) {
                 return false
             }
             if (isCurrentAdTopSponsored) {
@@ -1305,7 +1335,7 @@ class AdCloserHandler(
 
         // 4B. 全畫面 OCR 明確略過按鈕搜尋 (包含「略過廣告」、「可略過廣告」、「Skip Ad」、「略過」等)
         val explicitSkipOcr = ocrRecognizer.findMatch(
-            items = ocrItems,
+            items = ocrItems.filterNot { isRejectedGenericNextOcr(it, sh) },
             keywords = listOf(
                 "可略過廣告",
                 "略過廣告",
@@ -1360,7 +1390,11 @@ class AdCloserHandler(
             screenWidth = sw,
             screenHeight = sh,
             roiNormalized = RectF(0.01f, 0.04f, 0.99f, 0.96f),
-            excludeKeywords = OcrRecognizer.AD_CLOSE_EXCLUDE_KEYWORDS + listOf("一起", "搶購", "雙11"),
+            excludeKeywords = OcrRecognizer.AD_CLOSE_EXCLUDE_KEYWORDS + listOf(
+                "一起", "搶購", "雙11",
+                "next step", "next coin", "next level", "next page", "next reward",
+                "next stage", "next round", "下一步", "下一關", "下一頁", "領金幣", "金幣"
+            ),
             maxTextLength = 16
         )
         // 全畫面放行：包含左上角/右上角 ▶|、>|、>> 及各類略過標籤，100% 派發點擊
@@ -1748,7 +1782,7 @@ class AdCloserHandler(
         }
 
         // 7. 第二層辨識：一般全畫面關閉/確定/確認 OCR 辨識 (當倒數完畢或無倒數計時時)
-        val safeCloseOcrItems = ocrItems.filterNot { isSurveyRowCloseSymbol(it, ocrItems, sw, sh) }
+        val safeCloseOcrItems = ocrItems.filterNot { isSurveyRowCloseSymbol(it, ocrItems, sw, sh) || isRejectedGenericNextOcr(it, sh) }
         val fullScreenCloseOcr = ocrRecognizer.findMatch(
             items = safeCloseOcrItems,
             keywords = OcrRecognizer.AD_CLOSE_OCR_KEYWORDS,
@@ -2442,7 +2476,7 @@ class AdCloserHandler(
             if (currentHasThreeButtonNavBar && y >= currentEffectiveBottomY - (sh * 0.005f).toInt()) {
                 return true
             }
-            if (x in (sw * 0.18f).toInt()..(sw * 0.82f).toInt() && y < (sh * 0.08f).toInt()) {
+            if (isInsideCenterNotificationIslandZone(x, y, sw, sh)) {
                 return true
             }
             if (y < (sh * 0.024f).toInt()) return true

@@ -1869,7 +1869,17 @@ class OcrRecognizer {
             "NOW",
             "SHOP",
             "BUY",
-            "ORDER"
+            "ORDER",
+            "next step",
+            "next coin",
+            "next level",
+            "next page",
+            "next reward",
+            "next stage",
+            "next round",
+            "下一步",
+            "下一關",
+            "下一頁"
         ) + AD_BAIT_PROMO_KEYWORDS).distinct()
 
         val AD_REWARD_GRANTED_KEYWORDS = listOf(

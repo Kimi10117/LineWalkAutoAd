@@ -94,15 +94,26 @@ class NodeInspector {
                             rect.width() <= (screenWidth * 0.42f).toInt() &&
                             rect.height() <= (screenHeight * 0.08f).toInt() &&
                             (text.contains("Google Play", ignoreCase = true) || desc.contains("Google Play", ignoreCase = true))
-                        val keywordMatch = (text.length <= 14 && desc.length <= 20 && AD_CLOSE_TEXT_KEYWORDS.any {
-                            text.equals(it, ignoreCase = true) ||
-                                desc.equals(it, ignoreCase = true) ||
-                                text.contains(it, ignoreCase = true) ||
-                                desc.contains(it, ignoreCase = true)
-                        }) || isTopLeftGooglePlayPill
+                        val explicitCloseOrSkipKeywordMatch = text.length <= 14 && desc.length <= 20 &&
+                            AD_CLOSE_EXPLICIT_KEYWORDS.any {
+                                text.equals(it, ignoreCase = true) ||
+                                    desc.equals(it, ignoreCase = true) ||
+                                    text.contains(it, ignoreCase = true) ||
+                                    desc.contains(it, ignoreCase = true)
+                            }
+                        val genericNextKeywordMatch = text.length <= 14 && desc.length <= 20 &&
+                            cy < (screenHeight * 0.22f).toInt() &&
+                            AD_CLOSE_GENERIC_NEXT_KEYWORDS.any {
+                                text.equals(it, ignoreCase = true) ||
+                                    desc.equals(it, ignoreCase = true) ||
+                                    text.contains(it, ignoreCase = true) ||
+                                    desc.contains(it, ignoreCase = true)
+                            }
+                        val keywordMatch = explicitCloseOrSkipKeywordMatch || genericNextKeywordMatch || isTopLeftGooglePlayPill
                         val isCountingDown = COUNTDOWN_HINTS.any {
                             text.contains(it) || desc.contains(it)
-                        }
+                        } || COUNTDOWN_PAREN_SEC_REGEX.containsMatchIn(text) ||
+                            COUNTDOWN_PAREN_SEC_REGEX.containsMatchIn(desc)
                         val isInstagramCallOrBottomControl = nodePkg == "com.instagram.android" && cy > (screenHeight * 0.75f).toInt()
                         val isCallControlViewId = viewId.contains("camera_button") ||
                             viewId.contains("audio_button") ||
@@ -111,8 +122,14 @@ class NodeInspector {
                             viewId.contains("end_call") ||
                             viewId.contains("video_call") ||
                             (viewId.contains("call_") && !viewId.contains("callback"))
+                        val isNonTopGenericNextBtn = (
+                            viewId.contains("nextbtn") ||
+                            viewId.contains("next_btn") ||
+                            viewId.contains("next_button")
+                        ) && cy >= (screenHeight * 0.22f).toInt()
                         val isExcluded = isInstagramCallOrBottomControl ||
                             isCallControlViewId ||
+                            isNonTopGenericNextBtn ||
                             EXCLUDE_TEXTS.any {
                                 text.contains(it, ignoreCase = true) || desc.contains(it, ignoreCase = true)
                             } ||
@@ -288,16 +305,21 @@ class NodeInspector {
             "X", "x", "✕", "✖", "×", "╳"
         )
 
-        private val AD_CLOSE_TEXT_KEYWORDS = listOf(
+        private val AD_CLOSE_EXPLICIT_KEYWORDS = listOf(
             "略過廣告", "跳過廣告", "關閉廣告", "離開廣告", "退出廣告", "廣告略過",
             "略過", "跳過", "關閉", "Skip Ad", "Skip ad", "Skip Ads",
-            "Skip", "Next Ad", "Next ad", "NextAd", "Next", "下一則廣告", "下一個廣告", "下一則", "下一個",
-            "Close", "スキップ", "広告をスキップ", "閉じる"
+            "Skip", "Close", "スキップ", "広告をスキップ", "閉じる"
+        )
+
+        private val AD_CLOSE_GENERIC_NEXT_KEYWORDS = listOf(
+            "Next Ad", "Next ad", "NextAd", "Next", "下一則廣告", "下一個廣告", "下一則", "下一個"
         )
 
         private val COUNTDOWN_HINTS = listOf(
             "秒後", "還有", "seconds", "sec remaining"
         )
+
+        private val COUNTDOWN_PAREN_SEC_REGEX = Regex("""\(\s*\d+\s*s\s*\)""", RegexOption.IGNORE_CASE)
 
         private val EXCLUDE_TEXTS = (listOf(
             "同意並繼續", "隱私權", "隱私", "全網退出", "檢舉廣告", "請求您的資料", "組建資訊", "資料主體",
@@ -306,7 +328,9 @@ class NodeInspector {
             "開啟商店", "前往商店", "安裝", "下載", "立即下載", "免費下載",
             "去逛逛", "立即購買", "立即預訂", "BOOK", "SHOP", "INSTALL", "DOWNLOAD",
             "限時動態", "關閉限時動態匣", "動態消息", "粉絲專頁", "分享這則",
-            "最近關閉", "最近開閉", "分頁", "關閉視訊", "關閉麥克風", "結束通話", "掛斷", "通話", "響鈴中"
+            "最近關閉", "最近開閉", "分頁", "關閉視訊", "關閉麥克風", "結束通話", "掛斷", "通話", "響鈴中",
+            "Next coin", "Next step", "Next level", "Next page", "Next reward",
+            "Next stage", "Next round", "下一步", "下一關", "下一頁"
         ) + OcrRecognizer.AD_BAIT_PROMO_KEYWORDS).distinct()
     }
 }

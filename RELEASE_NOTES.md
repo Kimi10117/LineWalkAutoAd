@@ -1,6 +1,36 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
+- 版本名稱：v1.15.111
+- 版本代碼：versionCode 144, versionName "1.15.111"
+- 發布類型：正式版本 (Release)
+
+---
+
+## 概述
+本版本依據 `Flip 5 (SM-F731N)` 兩份 `v1.15.110` 實機診斷日誌（`20261230_012421`：2 小時連續掛機 82 輪／52 廣告全程零強退、零外部跳轉、零手勢攔截，81/81 次好友領禮零死鎖，`v1.15.110` 修正已獲實機驗證；`20261229_161423`：27 分鐘第三方聯播網廣告暴露 3 項誤點與預過濾不一致缺陷）進行根因修復：
+
+> 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
+
+---
+
+## 主要更新內容
+
+### 1. 阻斷 OCR Step 4B 與 Step 7 誤點畫面中央互動廣告 `Next Step (55s)`
+- **`AdCloserHandler`（`isRejectedGenericNextOcr` / Step 4B / Step 7）**：抽出共用事前過濾函式，對於不含明確 `Skip`／`Close`／`略過`／`跳過`／`關閉` 字樣的通用 `Next`／`下一則`／`下一個` OCR 項目，若附帶秒數倒數或位於 `y >= 22%` 區域即予以排除，並於 Step 4B 與 Step 7 同步套用，避免畫面中央互動廣告按鈕搶佔匹配或跳轉瀏覽器，同時維持頂部 `Next Ad ->` 多段換卡正常放行。
+- **`OcrRecognizer`（`AD_CLOSE_EXCLUDE_KEYWORDS`）**：補入 `next step`、`next coin`、`next level`、`next page`、`next reward`、`next stage`、`next round`、`下一步`、`下一關`、`下一頁` 等互動廣告誘餌詞。
+
+### 2. 阻斷 `NodeInspector` 誤點右下角 `Node[id=nextbtn, desc=Next coin]`
+- **`NodeInspector`（`findAdCloseNode` / `EXCLUDE_TEXTS` / `COUNTDOWN_PAREN_SEC_REGEX`）**：將通用 `Next` 關鍵字限制於頂部區域（`cy < 22%`），非頂部 `nextbtn`／`next_btn`／`next_button` 一律排除；補入括號秒數倒數偵測與 `Next coin`／`Next step` 等誘餌排除詞，杜絕誤點跳轉瀏覽器與 Play 商店。
+
+### 3. 對齊 `AdCloserHandler` 頂部中央動態島預過濾門檻與服務層閘門 4
+- **`AdCloserHandler`（`isInsideCenterNotificationIslandZone`）**：將 `isInvalidOrBlacklisted`、`isInvalidOrBlacklistedForExplicitOcrClose`、`canBypassEarlyVisualSkipBlacklist`、`isPreviewHeaderOcrCloseExcluded` 四處舊版 `y < 8.0%` 門檻統一對齊 `AutoAdAccessibilityService` 閘門 4（`y < 8.5%` 並保留 `4px` 抖動餘裕，橫向範圍 `18%..82%` 含 `4px` 餘裕），防止 `(854, 222)` 等臨界座標於抖動後反覆遭底層攔截。
+
+---
+
+## 歷代版本紀錄
+
+## 版本資訊
 - 版本名稱：v1.15.110
 - 版本代碼：versionCode 143, versionName "1.15.110"
 - 發布類型：正式版本 (Release)

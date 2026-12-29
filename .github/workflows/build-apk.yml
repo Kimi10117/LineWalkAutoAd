@@ -102,42 +102,42 @@ jobs:
       - name: Update Tag and Publish APK to GitHub Releases
         run: |
           git tag -f latest-apk
-          git tag -f v1.15.110
+          git tag -f v1.15.111
           git push -f origin latest-apk || true
-          git push -f origin v1.15.110 || true
+          git push -f origin v1.15.111 || true
 
       - name: Publish APK to GitHub Releases (latest-apk)
         uses: softprops/action-gh-release@v2
         with:
             tag_name: latest-apk
-            name: "散步趣助手 v1.15.110 (修復好友分頁返回死鎖、禮物盒開啟等待競態與22:9抽屜辨識 - Run #${{ github.run_number }})"
+            name: "散步趣助手 v1.15.111 (阻斷互動廣告Next誤點並對齊動態島預過濾 - Run #${{ github.run_number }})"
             body: |
-              **散步趣助手 v1.15.110 (Run #${{ github.run_number }}) - 修復好友分頁返回死鎖、禮物盒開啟等待競態與22:9抽屜辨識 (相容歷代版本 v1.15.109, v1.15.108, v1.15.107, v1.15.106, v1.15.105, v1.15.104, v1.15.103, v1.15.102, v1.15.101, v1.15.100, v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
-              1. **【好友分頁返回【集點】階梯式斷路器】**：
-                 - `B5` 新增 `friendsReturnMainAttempts`，連續點擊【集點】達 4–6 次改派發安全返回鍵解除遮擋（第 5 次加點右上角抽屜關閉備援），第 7 次脫困並歸零計數，杜絕連點 461 次死循環。
-              2. **【第 3 次點擊【禮物盒】等待競態修復】**：
-                 - `handleFriendsPage` 改為先判斷 `friendGiftOpenDrawerTicks >= 3` 才結束輪次，確保第 3 次點擊禮物盒後留出等待供 `B4` 偵測抽屜，不再搶先完成輪次。
-              3. **【22:9 長螢幕【禮物】抽屜辨識修正】**：
-                 - `ReceiveGiftTask.isReceiveGiftDialogOpen` 底層排除區由 `y=16%..55%` 收斂至 `y=28%..58%`，避免抽屜上緣露出變暗好友標題造成誤否決。
+              **散步趣助手 v1.15.111 (Run #${{ github.run_number }}) - 阻斷互動廣告Next誤點並對齊動態島預過濾 (相容歷代版本 v1.15.110, v1.15.109, v1.15.108, v1.15.107, v1.15.106, v1.15.105, v1.15.104, v1.15.103, v1.15.102, v1.15.101, v1.15.100, v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
+              1. **【阻斷 OCR Step 4B／Step 7 誤點中央 `Next Step (55s)`】**：
+                 - `AdCloserHandler` 新增共用事前過濾 `isRejectedGenericNextOcr`，拒絕不含明確略過／關閉字樣且帶倒數或位於 `y >= 22%` 的通用 `Next` 項目；`OcrRecognizer.AD_CLOSE_EXCLUDE_KEYWORDS` 補齊 `next step`、`next coin` 等互動廣告誘餌詞，同時維持頂部 `Next Ad ->` 放行。
+              2. **【阻斷 `NodeInspector` 誤點右下角 `nextbtn / Next coin`】**：
+                 - 通用 `Next` 節點限制於頂部區域（`cy < 22%`），排除非頂部 `nextbtn`／`next_btn`／`next_button`，並新增括號秒數倒數偵測與 `Next coin`／`Next step` 排除詞。
+              3. **【動態島預過濾門檻對齊閘門 4】**：
+                 - `AdCloserHandler` 四處預過濾統一改用 `isInsideCenterNotificationIslandZone`（`y < 8.5%` 含 `4px` 抖動餘裕），消除臨界座標 `(854, 222)` 反覆遭服務層攔截。
               4. **【測試與建置驗證】**：
-                 - 新增 `V1_15_110SimulationTest`（3 項測試），目標範圍單元測試 32 套件 143 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 143 / versionName 1.15.110，完整保留歷代 APK 與發布紀錄）。
+                 - 新增 `V1_15_111SimulationTest`（3 項測試），目標範圍單元測試 33 套件 146 項（0 失敗／0 錯誤）、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 144 / versionName 1.15.111，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false
 
-      - name: Publish Versioned APK to GitHub Releases (v1.15.110)
+      - name: Publish Versioned APK to GitHub Releases (v1.15.111)
         uses: softprops/action-gh-release@v2
         with:
-            tag_name: v1.15.110
-            name: "散步趣助手 v1.15.110 (修復好友分頁返回死鎖、禮物盒開啟等待競態與22:9抽屜辨識)"
+            tag_name: v1.15.111
+            name: "散步趣助手 v1.15.111 (阻斷互動廣告Next誤點並對齊動態島預過濾)"
             body: |
-              **散步趣助手 v1.15.110 (Run #${{ github.run_number }}) - 修復好友分頁返回死鎖、禮物盒開啟等待競態與22:9抽屜辨識**
-              1. **【好友分頁返回【集點】階梯式斷路器】**：
-                 - `B5` 新增 `friendsReturnMainAttempts`，連續點擊【集點】達 4–6 次改派發安全返回鍵解除遮擋（第 5 次加點右上角抽屜關閉備援），第 7 次脫困並歸零計數，杜絕連點 461 次死循環。
-              2. **【第 3 次點擊【禮物盒】等待競態修復】**：
-                 - `handleFriendsPage` 改為先判斷 `friendGiftOpenDrawerTicks >= 3` 才結束輪次，確保第 3 次點擊禮物盒後留出等待供 `B4` 偵測抽屜，不再搶先完成輪次。
-              3. **【22:9 長螢幕【禮物】抽屜辨識修正】**：
-                 - `ReceiveGiftTask.isReceiveGiftDialogOpen` 底層排除區由 `y=16%..55%` 收斂至 `y=28%..58%`，避免抽屜上緣露出變暗好友標題造成誤否決。
+              **散步趣助手 v1.15.111 (Run #${{ github.run_number }}) - 阻斷互動廣告Next誤點並對齊動態島預過濾**
+              1. **【阻斷 OCR Step 4B／Step 7 誤點中央 `Next Step (55s)`】**：
+                 - `AdCloserHandler` 新增共用事前過濾 `isRejectedGenericNextOcr`，拒絕不含明確略過／關閉字樣且帶倒數或位於 `y >= 22%` 的通用 `Next` 項目；`OcrRecognizer.AD_CLOSE_EXCLUDE_KEYWORDS` 補齊 `next step`、`next coin` 等互動廣告誘餌詞，同時維持頂部 `Next Ad ->` 放行。
+              2. **【阻斷 `NodeInspector` 誤點右下角 `nextbtn / Next coin`】**：
+                 - 通用 `Next` 節點限制於頂部區域（`cy < 22%`），排除非頂部 `nextbtn`／`next_btn`／`next_button`，並新增括號秒數倒數偵測與 `Next coin`／`Next step` 排除詞。
+              3. **【動態島預過濾門檻對齊閘門 4】**：
+                 - `AdCloserHandler` 四處預過濾統一改用 `isInsideCenterNotificationIslandZone`（`y < 8.5%` 含 `4px` 抖動餘裕），消除臨界座標 `(854, 222)` 反覆遭服務層攔截。
               4. **【測試與建置驗證】**：
-                 - 新增 `V1_15_110SimulationTest`（3 項測試），目標範圍單元測試 32 套件 143 項、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 143 / versionName 1.15.110，完整保留歷代 APK 與發布紀錄）。
+                 - 新增 `V1_15_111SimulationTest`（3 項測試），目標範圍單元測試 33 套件 146 項（0 失敗／0 錯誤）、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 144 / versionName 1.15.111，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false
