@@ -211,6 +211,10 @@ class AutomationEngine private constructor(private val context: Context) {
     private var friendGiftDialogRetryCount = 0
     internal var friendTabOpenAttempts = 0
     internal var friendsReturnMainAttempts = 0
+    internal var lastMainScreenIconClickMs: Long = 0L
+    internal var lastMainScreenIconPhase: PatrolPhase? = null
+    internal var mainScreenIconExternalRedirectCount: Int = 0
+    private var lastFriendGiftBtnClickMs: Long = 0L
     private var pendingGiftButtonClickPoint: android.graphics.Point? = null
     internal val claimedBingoColumns = mutableSetOf<Int>()
     internal val bingoColumnRetryCount = mutableMapOf<Int, Int>()
@@ -427,6 +431,10 @@ class AutomationEngine private constructor(private val context: Context) {
         friendGiftDialogRetryCount = 0
         friendTabOpenAttempts = 0
         friendsReturnMainAttempts = 0
+        lastMainScreenIconClickMs = 0L
+        lastMainScreenIconPhase = null
+        mainScreenIconExternalRedirectCount = 0
+        lastFriendGiftBtnClickMs = 0L
         pendingGiftButtonClickPoint = null
         friendGiftTask.resetSession()
         currentPhaseEmptyTicks = 0
@@ -492,6 +500,10 @@ class AutomationEngine private constructor(private val context: Context) {
         consecutiveNetworkErrorCount = 0
         consecutiveWatchdogTimeouts = 0
         friendsReturnMainAttempts = 0
+        lastMainScreenIconClickMs = 0L
+        lastMainScreenIconPhase = null
+        mainScreenIconExternalRedirectCount = 0
+        lastFriendGiftBtnClickMs = 0L
         inGameLinePromoRetryCount = 0
         syntheticRewardModalSuppressUntilMs = 0L
         lastLotteryDrawAction = null
@@ -911,6 +923,43 @@ class AutomationEngine private constructor(private val context: Context) {
         }
     }
 
+    private fun handleInGameExternalRedirectAttribution(externalPkg: String): Boolean {
+        val now = System.currentTimeMillis()
+        if (_uiStatus.value.state != EngineState.IN_GAME_SCAN) return false
+        val pendingGiftPt = pendingGiftButtonClickPoint
+        if (currentPhase == PatrolPhase.FRIEND_GIFT && pendingGiftPt != null && now - lastFriendGiftBtnClickMs <= 6000L) {
+            friendGiftTask.markSkipped(pendingGiftPt)
+            pendingGiftButtonClickPoint = null
+            lastFriendGiftBtnClickMs = 0L
+            appendLog("[略過]【好友送禮】座標 (${pendingGiftPt.x}, ${pendingGiftPt.y}) 點擊後跳轉外部應用 ($externalPkg)，立即加入略過名單！")
+            return true
+        }
+        val iconPhase = currentPhase
+        if (iconPhase in setOf(PatrolPhase.BINGO, PatrolPhase.LOTTERY, PatrolPhase.MISSION) &&
+            lastMainScreenIconPhase == iconPhase &&
+            now - lastMainScreenIconClickMs <= 6000L
+        ) {
+            lastMainScreenIconClickMs = 0L
+            mainScreenIconExternalRedirectCount++
+            if (mainScreenIconExternalRedirectCount >= 2) {
+                when (iconPhase) {
+                    PatrolPhase.BINGO -> isBingoCompleted = true
+                    PatrolPhase.LOTTERY -> isLotteryCompleted = true
+                    PatrolPhase.MISSION -> isMissionCompleted = true
+                    else -> {}
+                }
+                subDialogOpenAttempts = 0
+                missionOpenCycleCount = 0
+                mainScreenIconExternalRedirectCount = 0
+                lastMainScreenIconPhase = null
+                currentPhase = getNextPhase(iconPhase)
+                appendLog("[斷路器] 點擊主畫面【${iconPhase.title}】連續 2 次跳轉外部應用 ($externalPkg)，強制推進至下一階段！")
+            }
+            return true
+        }
+        return false
+    }
+
     internal suspend fun handleExternalAppGuard(
         service: AutoAdAccessibilityService,
         fgPkg: String?
@@ -1026,6 +1075,8 @@ class AutomationEngine private constructor(private val context: Context) {
             adCloserHandler.consumeLastBlacklistEventDiag()?.let { diag ->
                 appendLog("[黑名單] 座標已納入封鎖: $diag")
             }
+        } else if (_uiStatus.value.state == EngineState.IN_GAME_SCAN && isBrowserOrStore) {
+            handleInGameExternalRedirectAttribution(externalPkg)
         }
         _uiStatus.value = _uiStatus.value.copy(
             statusDetail = "[防護] 前景非散步趣 ($externalPkg)",
@@ -1282,7 +1333,13 @@ class AutomationEngine private constructor(private val context: Context) {
             )
         }
         if (isExternal || hasBrowserTitle) {
-            appendLog("[防護] 偵測到外部瀏覽器/跳轉網頁 (${fgPkg ?: "InAppBrowser"})，自動按返回鍵關閉並啟動廣告監控")
+            val redirectPkg = fgPkg ?: "InAppBrowser"
+            if (handleInGameExternalRedirectAttribution(redirectPkg)) {
+                appendLog("[防護] 偵測到非預期外部瀏覽器 ($redirectPkg)，已發送返回鍵關閉並留於主畫面巡邏")
+                service.safeNavigateBack(minIntervalMs = 400L)
+                return
+            }
+            appendLog("[防護] 偵測到外部瀏覽器/跳轉網頁 ($redirectPkg)，自動按返回鍵關閉並啟動廣告監控")
             adCloserHandler.markRecentRedirect()
             service.navigateBack()
             adCloserHandler.onEnterAdMode(preserveRedirectState = true)
@@ -2757,6 +2814,7 @@ class AutomationEngine private constructor(private val context: Context) {
             val btnPoint = android.graphics.Point(nextGiftBtn.centerX(), nextGiftBtn.centerY())
             pendingGiftButtonClickPoint = btnPoint
             val attempt = friendGiftTask.recordButtonClick(btnPoint, sh)
+            lastFriendGiftBtnClickMs = System.currentTimeMillis()
             appendLog("[禮物]【好友送禮】點擊好友排行榜綠色禮物按鈕 (座標: ${btnPoint.x}, ${btnPoint.y}，第 $attempt 次嘗試)！")
             updateDetail("[禮物] 點擊好友禮物按鈕，等待送禮彈窗...", "[禮物] 贈送禮物中...")
             FloatingOverlayService.clickWithOverlayPassthrough(nextGiftBtn) {
@@ -3183,6 +3241,8 @@ class AutomationEngine private constructor(private val context: Context) {
             PatrolPhase.BINGO -> {
                 if (!config.enableBingoTask || isBingoCompleted) {
                     subDialogOpenAttempts = 0
+                    mainScreenIconExternalRedirectCount = 0
+                    lastMainScreenIconPhase = null
                     currentPhase = getNextPhase(PatrolPhase.BINGO)
                     return
                 }
@@ -3193,19 +3253,23 @@ class AutomationEngine private constructor(private val context: Context) {
                     appendLog("[切換] 開啟【每日賓果】重試中，點擊【首頁(移動)】並滑回頂部校準畫面分頁...")
                     FloatingOverlayService.clickWithOverlayPassthrough(moveTabRect) { service.clickRect(moveTabRect) }
                     delay(350)
-                    service.performSwipe(sw * 0.5f, sh * 0.28f, sw * 0.5f, sh * 0.78f, 350L)
+                    service.performSwipe(sw * 0.5f, sh * 0.55f, sw * 0.5f, sh * 0.88f, 350L)
                     delay(500)
                     return
                 }
                 if (subDialogOpenAttempts >= 6) {
                     subDialogOpenAttempts = 0
+                    mainScreenIconExternalRedirectCount = 0
+                    lastMainScreenIconPhase = null
                     isBingoCompleted = true
                     currentPhase = getNextPhase(PatrolPhase.BINGO)
                     appendLog("[提示] 連續嘗試開啟【每日賓果】無回應，推進至下一階段")
                     return
                 }
-                appendLog("[目標] 點擊主畫面【每日賓果】圖示按鈕...")
                 val iconRect = bingoTask.getMainScreenBingoIconRect(sw, sh, ocrItems)
+                lastMainScreenIconClickMs = System.currentTimeMillis()
+                lastMainScreenIconPhase = PatrolPhase.BINGO
+                appendLog("[目標] 點擊主畫面【每日賓果】圖示按鈕 @ (${iconRect.centerX()}, ${iconRect.centerY()})...")
                 FloatingOverlayService.clickWithOverlayPassthrough(iconRect) {
                     service.clickRect(iconRect)
                 }
@@ -3215,6 +3279,8 @@ class AutomationEngine private constructor(private val context: Context) {
             PatrolPhase.LOTTERY -> {
                 if (!config.enableLotteryTask || isLotteryCompleted) {
                     subDialogOpenAttempts = 0
+                    mainScreenIconExternalRedirectCount = 0
+                    lastMainScreenIconPhase = null
                     currentPhase = getNextPhase(PatrolPhase.LOTTERY)
                     return
                 }
@@ -3225,19 +3291,23 @@ class AutomationEngine private constructor(private val context: Context) {
                     appendLog("[切換] 開啟【抽抽樂】重試中，點擊【首頁(移動)】並滑回頂部校準畫面分頁...")
                     FloatingOverlayService.clickWithOverlayPassthrough(moveTabRect) { service.clickRect(moveTabRect) }
                     delay(350)
-                    service.performSwipe(sw * 0.5f, sh * 0.28f, sw * 0.5f, sh * 0.78f, 350L)
+                    service.performSwipe(sw * 0.5f, sh * 0.55f, sw * 0.5f, sh * 0.88f, 350L)
                     delay(500)
                     return
                 }
                 if (subDialogOpenAttempts >= 6) {
                     subDialogOpenAttempts = 0
+                    mainScreenIconExternalRedirectCount = 0
+                    lastMainScreenIconPhase = null
                     isLotteryCompleted = true
                     currentPhase = getNextPhase(PatrolPhase.LOTTERY)
                     appendLog("[提示] 連續嘗試開啟【抽抽樂】無回應，推進至下一階段")
                     return
                 }
-                appendLog("[抽獎] 點擊主畫面【抽抽樂】圖示按鈕...")
                 val iconRect = lotteryTask.getMainScreenLotteryIconRect(sw, sh, ocrItems)
+                lastMainScreenIconClickMs = System.currentTimeMillis()
+                lastMainScreenIconPhase = PatrolPhase.LOTTERY
+                appendLog("[抽獎] 點擊主畫面【抽抽樂】圖示按鈕 @ (${iconRect.centerX()}, ${iconRect.centerY()})...")
                 FloatingOverlayService.clickWithOverlayPassthrough(iconRect) {
                     service.clickRect(iconRect)
                 }
@@ -3248,6 +3318,8 @@ class AutomationEngine private constructor(private val context: Context) {
                 if (!config.enableDailyMissionTask || isMissionCompleted) {
                     subDialogOpenAttempts = 0
                     missionOpenCycleCount = 0
+                    mainScreenIconExternalRedirectCount = 0
+                    lastMainScreenIconPhase = null
                     currentPhase = getNextPhase(PatrolPhase.MISSION)
                     return
                 }
@@ -3256,6 +3328,8 @@ class AutomationEngine private constructor(private val context: Context) {
                     appendLog("[任務斷路器] 任務視窗單輪重複開啟達 $missionOpenCycleCount 次未能順利完結，觸發防死鎖斷路保護，強制推進至下一階段！")
                     subDialogOpenAttempts = 0
                     missionOpenCycleCount = 0
+                    mainScreenIconExternalRedirectCount = 0
+                    lastMainScreenIconPhase = null
                     isMissionCompleted = true
                     currentPhase = getNextPhase(PatrolPhase.MISSION)
                     return
@@ -3267,20 +3341,24 @@ class AutomationEngine private constructor(private val context: Context) {
                     appendLog("[切換] 開啟【任務】重試中，點擊【首頁(移動)】並滑回頂部校準畫面分頁...")
                     FloatingOverlayService.clickWithOverlayPassthrough(moveTabRect) { service.clickRect(moveTabRect) }
                     delay(350)
-                    service.performSwipe(sw * 0.5f, sh * 0.28f, sw * 0.5f, sh * 0.78f, 350L)
+                    service.performSwipe(sw * 0.5f, sh * 0.55f, sw * 0.5f, sh * 0.88f, 350L)
                     delay(500)
                     return
                 }
                 if (subDialogOpenAttempts >= 6) {
                     subDialogOpenAttempts = 0
                     missionOpenCycleCount = 0
+                    mainScreenIconExternalRedirectCount = 0
+                    lastMainScreenIconPhase = null
                     isMissionCompleted = true
                     currentPhase = getNextPhase(PatrolPhase.MISSION)
                     appendLog("[提示] 連續嘗試開啟【任務】無回應，推進至下一階段")
                     return
                 }
-                appendLog("[目標] 點擊主畫面【任務】圖示按鈕 (第 ${missionOpenCycleCount} 次)...")
                 val iconRect = missionTask.getMainScreenMissionIconRect(sw, sh, ocrItems)
+                lastMainScreenIconClickMs = System.currentTimeMillis()
+                lastMainScreenIconPhase = PatrolPhase.MISSION
+                appendLog("[目標] 點擊主畫面【任務】圖示按鈕 @ (${iconRect.centerX()}, ${iconRect.centerY()}) (第 ${missionOpenCycleCount} 次)...")
                 FloatingOverlayService.clickWithOverlayPassthrough(iconRect) {
                     service.clickRect(iconRect)
                 }
@@ -3393,6 +3471,10 @@ class AutomationEngine private constructor(private val context: Context) {
         friendGiftDialogRetryCount = 0
         friendTabOpenAttempts = 0
         friendsReturnMainAttempts = 0
+        lastMainScreenIconClickMs = 0L
+        lastMainScreenIconPhase = null
+        mainScreenIconExternalRedirectCount = 0
+        lastFriendGiftBtnClickMs = 0L
         pendingGiftButtonClickPoint = null
         friendGiftTask.resetSession()
 

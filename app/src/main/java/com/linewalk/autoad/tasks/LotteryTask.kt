@@ -934,13 +934,38 @@ class LotteryTask {
      * 主畫面上的「抽抽樂」圖示按鈕熱區 (第 2 顆，y ≈ 0.42f)
      */
     fun getMainScreenLotteryIconRect(sw: Int, sh: Int, ocrItems: List<OcrItem>): Rect {
+        val yMin = (sh * 0.24f).toInt()
+        val yMax = (sh * 0.66f).toInt()
         val match = ocrItems.firstOrNull { item ->
             val cy = item.bounds.centerY()
-            cy in (sh * 0.38f).toInt()..(sh * 0.46f).toInt() &&
-            item.bounds.centerX() in (sw * 0.25f).toInt()..(sw * 0.50f).toInt() &&
-            item.text.contains("抽抽樂")
+            val t = item.text.trim().replace(" ", "")
+            cy in yMin..yMax &&
+                item.bounds.centerX() in (sw * 0.24f).toInt()..(sw * 0.52f).toInt() &&
+                (t == "抽抽樂" || (t.length <= 5 && t.contains("抽抽樂")))
         }
-        return match?.bounds ?: Rect(
+        if (match != null) return match.bounds
+
+        val sibling = ocrItems.firstOrNull { item ->
+            val cy = item.bounds.centerY()
+            val cx = item.bounds.centerX()
+            val t = item.text.trim().replace(" ", "")
+            cy in yMin..yMax && (
+                (cx < (sw * 0.28f).toInt() && (t == "賓果" || t == "宾果" || (t.length <= 3 && t.contains("賓果")))) ||
+                (cx in (sw * 0.48f).toInt()..(sw * 0.76f).toInt() && (t == "糖果" || (t.length <= 3 && t.contains("糖果")))) ||
+                (cx > (sw * 0.72f).toInt() && (t == "任務" || t == "任务"))
+            )
+        }
+        if (sibling != null) {
+            val iconCy = (sibling.bounds.centerY() - (sh * 0.02f).toInt()).coerceIn(0, sh - 1)
+            val halfH = (sh * 0.03f).toInt()
+            return Rect(
+                (sw * 0.28f).toInt(),
+                (iconCy - halfH).coerceIn(0, sh - 1),
+                (sw * 0.46f).toInt(),
+                (iconCy + halfH).coerceIn(0, sh - 1)
+            )
+        }
+        return Rect(
             (sw * 0.28f).toInt(),
             (sh * 0.38f).toInt(),
             (sw * 0.46f).toInt(),

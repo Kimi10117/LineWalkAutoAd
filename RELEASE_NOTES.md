@@ -1,6 +1,37 @@
 # LINE 散步趣自動看廣告助手 (LineWalkAutoAd) 發布說明
 
 ## 版本資訊
+- 版本名稱：v1.15.112
+- 版本代碼：versionCode 145, versionName "1.15.112"
+- 發布類型：正式版本 (Release)
+
+---
+
+## 概述
+本版本依據 `Flip 5 (SM-F731N)` 兩份 `v1.15.111` 實機診斷日誌（`2026-12-30`：49 分鐘 35 輪／17 廣告全程零強退、零外部跳轉、零返回遭拒、零手勢攔截；`2026-12-31`：25.5 分鐘 3 輪／16 廣告手勢攔截=0，但暴露主畫面圖示與好友頁橫幅連跳 Chrome 及 1 次 Meta `com.facebook.katana` 80s 逾時強退）進行根因修復：
+
+> 注意：本版本僅完成本地建置與模擬測試，尚未於實體裝置進行實際掛機驗證。
+
+---
+
+## 主要更新內容
+
+### 1. 主畫面日常圖示擴寬 OCR／同列兄弟對齊與跳轉斷路器
+- **`BingoTask` / `LotteryTask` / `MissionTask`**：`getMainScreen*IconRect()` 掃描區由 `y=38%..46%` 擴寬至 `y=24%..66%`，排除「完成任務」等長橫幅文案，並在自身漏辨識時改由同列兄弟標籤對齊 Y 軸，消除硬編碼座標盲點誤開瀏覽器。
+- **`AutomationEngine`（`handleInGameExternalRedirectAttribution` / `Step 0A`）**：點擊主畫面【每日賓果】／【抽抽樂】／【任務】圖示若於 6 秒內跳轉外部瀏覽器，改留於 `IN_GAME_SCAN` 返回主畫面不誤入 `AD_WATCHING` 空等；連續 2 次跳轉立即觸發斷路器推進至下一階段，並於日誌補齊實際點擊座標與修正 `subDialogOpenAttempts == 3` 滑回頂部範圍（`0.55f -> 0.88f`）。
+
+### 2. 好友頁橫幅廣告綠色按鈕排除與外部跳轉立即略過
+- **`FriendGiftTask`（`isAdBannerRowCluster`）**：過濾同列含廣告 CTA 文字（如「瞭解詳情」、「下載」、「安裝」、「LINE POINTS」且無「禮物」）的綠色色塊，避免誤點橫幅廣告。
+- **`AutomationEngine`（`handleInGameExternalRedirectAttribution`）**：點擊好友頁綠色按鈕後 6 秒內跳轉外部瀏覽器或商店時，立即將該座標加入略過名單，無須連續誤點 2 次。
+
+### 3. Meta `com.facebook.katana` 廣告 End Card 精準備援熱區與強制逃脫
+- **`AdCloserHandler`（`getNextFallbackTarget` / `超時安全返回鍵`）**：當前景為 `com.facebook.katana` 時，備援序列最優先加入 `Meta右上角關閉熱區`（中心 `91.5%, 7.3%`，對齊實機 `X` 座標 `979..985, 192..194`），並於 `超時安全返回鍵` 補傳 `forceEscapeAdPackage = isFacebookAdPkg`，消除 OCR 誤辨 `"三"` 與 `AD_CONTAINER_PROTECT` 攔截造成的 80s 逾時強退。
+
+---
+
+## 歷代版本紀錄
+
+## 版本資訊
 - 版本名稱：v1.15.111
 - 版本代碼：versionCode 144, versionName "1.15.111"
 - 發布類型：正式版本 (Release)

@@ -378,13 +378,38 @@ class MissionTask {
         screenBitmap: Bitmap? = null
     ): Rect {
         val vp = ScreenViewportCalibrator.detectViewport(sw, sh, screenBitmap, ocrItems)
+        val yMin = vp.mapContentY(0.24f)
+        val yMax = vp.mapContentY(0.66f)
         val match = ocrItems.firstOrNull { item ->
             val cy = item.bounds.centerY()
-            cy in vp.mapContentY(0.38f)..vp.mapContentY(0.46f) &&
-            item.bounds.centerX() > vp.mapContentX(0.75f) &&
-            item.text.contains("任務")
+            val t = item.text.trim().replace(" ", "")
+            cy in yMin..yMax &&
+                item.bounds.centerX() > vp.mapContentX(0.72f) &&
+                (t == "任務" || t == "任务")
         }
-        return match?.bounds ?: Rect(
+        if (match != null) return match.bounds
+
+        val sibling = ocrItems.firstOrNull { item ->
+            val cy = item.bounds.centerY()
+            val cx = item.bounds.centerX()
+            val t = item.text.trim().replace(" ", "")
+            cy in yMin..yMax && (
+                (cx < vp.mapContentX(0.28f) && (t == "賓果" || t == "宾果" || (t.length <= 3 && t.contains("賓果")))) ||
+                (cx in vp.mapContentX(0.24f)..vp.mapContentX(0.52f) && (t == "抽抽樂" || (t.length <= 5 && t.contains("抽抽樂")))) ||
+                (cx in vp.mapContentX(0.48f)..vp.mapContentX(0.76f) && (t == "糖果" || (t.length <= 3 && t.contains("糖果"))))
+            )
+        }
+        if (sibling != null) {
+            val iconCy = (sibling.bounds.centerY() - (vp.contentHeight * 0.02f).toInt()).coerceIn(0, sh - 1)
+            val halfH = (vp.contentHeight * 0.03f).toInt()
+            return Rect(
+                vp.mapContentX(0.78f),
+                (iconCy - halfH).coerceIn(0, sh - 1),
+                vp.mapContentX(0.96f),
+                (iconCy + halfH).coerceIn(0, sh - 1)
+            )
+        }
+        return Rect(
             vp.mapContentX(0.78f),
             vp.mapContentY(0.38f),
             vp.mapContentX(0.96f),

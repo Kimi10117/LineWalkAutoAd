@@ -2211,7 +2211,7 @@ class AdCloserHandler(
                 } else {
                     // 若未發生重定向，輪流嘗試已過濾狀態列與黑名單的右上角備援熱區與安全返回鍵（盲點試探不自我納入黑名單）
                     if (!isOutsideGame && now - lastFallbackCornerTimeMs >= 3000L) {
-                        val (label, targetRect) = getNextFallbackTarget(sw, sh, ocrItems)
+                        val (label, targetRect) = getNextFallbackTarget(sw, sh, ocrItems, isFacebookAdPkg = isFacebookAdPkg)
                         lastFallbackCornerTimeMs = now
                         if (!isInvalidOrBlacklisted(targetRect.centerX(), targetRect.centerY())) {
                             val fallbackLabel = "備援盲點[$label]"
@@ -2226,6 +2226,7 @@ class AdCloserHandler(
                             elapsedSec = elapsedSec,
                             actionLabel = "超時安全返回鍵",
                             escalateTag = "END_CARD_BACK_SWALLOWED",
+                            forceEscapeAdPackage = isFacebookAdPkg,
                             allowEarlyForceEscape = allowEarlyForceEscape,
                             effectiveLimitSec = effectiveLimitSec
                         )?.let { return it }
@@ -2568,9 +2569,19 @@ class AdCloserHandler(
     private fun getNextFallbackTarget(
         sw: Int,
         sh: Int,
-        ocrItems: List<OcrItem> = emptyList()
+        ocrItems: List<OcrItem> = emptyList(),
+        isFacebookAdPkg: Boolean = false
     ): Pair<String, Rect> {
         val targets = mutableListOf<Pair<String, Rect>>()
+
+        if (isFacebookAdPkg) {
+            targets.add("Meta右上角關閉熱區" to Rect(
+                (sw * 0.885f).toInt(),
+                (sh * 0.064f).toInt(),
+                (sw * 0.945f).toInt(),
+                (sh * 0.082f).toInt()
+            ))
+        }
 
         val hasGooglePlayNear = ocrItems.any { item ->
             val icx = item.bounds.centerX()

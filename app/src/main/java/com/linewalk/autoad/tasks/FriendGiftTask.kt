@@ -258,7 +258,9 @@ class FriendGiftTask {
             }
 
             for (rect in clusters) {
-                if (!isAlreadyGiftedOrSkipped(rect.centerX(), rect.centerY(), sh)) {
+                if (!isAlreadyGiftedOrSkipped(rect.centerX(), rect.centerY(), sh) &&
+                    !isAdBannerRowCluster(rect, ocrItems, sh)
+                ) {
                     return rect
                 }
             }
@@ -627,5 +629,20 @@ class FriendGiftTask {
         val halfW = (vp.contentWidth * 0.08f).toInt().coerceAtLeast(4)
         val halfH = (vp.contentHeight * 0.020f).toInt().coerceAtLeast(4)
         return Rect(targetX - halfW, targetY - halfH, targetX + halfW, targetY + halfH)
+    }
+
+    private fun isAdBannerRowCluster(rect: Rect, ocrItems: List<OcrItem>, sh: Int): Boolean {
+        val tolY = (sh * 0.045f).toInt().coerceAtLeast(24)
+        val rowItems = ocrItems.filter { kotlin.math.abs(it.bounds.centerY() - rect.centerY()) <= tolY }
+        if (rowItems.isEmpty()) return false
+        val hasGiftWord = rowItems.any { it.text.contains("禮物") }
+        if (hasGiftWord) return false
+        val adBaitWords = listOf(
+            "安裝", "下載", "開啟", "前往", "瞭解詳情", "了解詳情",
+            "免費試用", "立即申辦", "Sponsored", "贊助", "LINE POINTS"
+        )
+        return rowItems.any { item ->
+            adBaitWords.any { bait -> item.text.contains(bait, ignoreCase = true) }
+        }
     }
 }
