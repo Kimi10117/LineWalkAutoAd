@@ -102,42 +102,42 @@ jobs:
       - name: Update Tag and Publish APK to GitHub Releases
         run: |
           git tag -f latest-apk
-          git tag -f v1.15.112
+          git tag -f v1.15.113
           git push -f origin latest-apk || true
-          git push -f origin v1.15.112 || true
+          git push -f origin v1.15.113 || true
 
       - name: Publish APK to GitHub Releases (latest-apk)
         uses: softprops/action-gh-release@v2
         with:
             tag_name: latest-apk
-            name: "散步趣助手 v1.15.112 (修復主畫面與好友頁誤跳瀏覽器及Meta備援關閉 - Run #${{ github.run_number }})"
+            name: "散步趣助手 v1.15.113 (延長廣告載入等待至30秒並縮短五抽退避冷卻 - Run #${{ github.run_number }})"
             body: |
-              **散步趣助手 v1.15.112 (Run #${{ github.run_number }}) - 修復主畫面與好友頁誤跳瀏覽器及Meta備援關閉 (相容歷代版本 v1.15.111, v1.15.110, v1.15.109, v1.15.108, v1.15.107, v1.15.106, v1.15.105, v1.15.104, v1.15.103, v1.15.102, v1.15.101, v1.15.100, v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
-              1. **【主畫面日常圖示擴寬 OCR 與跳轉斷路器】**：
-                 - `BingoTask`／`LotteryTask`／`MissionTask` 掃描區擴寬至 `y=24%..66%`，支援同列兄弟標籤對齊並排除「完成任務」等長橫幅；主畫面圖示誤跳瀏覽器時改留於 `IN_GAME_SCAN` 返回，連跳 2 次立即推進下一階段，並修正滑回頂部範圍。
-              2. **【好友頁橫幅廣告綠色按鈕排除與即時略過】**：
-                 - `FriendGiftTask` 新增 `isAdBannerRowCluster` 過濾同列含廣告 CTA 文字的綠色色塊；點擊好友按鈕後跳轉外部瀏覽器或商店即刻加入略過名單。
-              3. **【Meta End Card 精準關閉熱區與強制逃脫】**：
-                 - `AdCloserHandler` 針對 `com.facebook.katana` 優先嘗試 `Meta右上角關閉熱區`（`91.5%, 7.3%`），並於 `超時安全返回鍵` 補傳 `forceEscapeAdPackage = isFacebookAdPkg`。
+              **散步趣助手 v1.15.113 (Run #${{ github.run_number }}) - 延長廣告載入等待至30秒並縮短五抽退避冷卻 (相容歷代版本 v1.15.112, v1.15.111, v1.15.110, v1.15.109, v1.15.108, v1.15.107, v1.15.106, v1.15.105, v1.15.104, v1.15.103, v1.15.102, v1.15.101, v1.15.100, v1.15.99, v1.15.98, v1.15.97, v1.15.96, v1.15.95, v1.15.94, v1.15.93, v1.15.92, v1.15.91, v1.15.90, v1.15.89, v1.15.88, v1.15.87, v1.15.86, v1.15.85, v1.15.84, v1.15.83, v1.15.82, v1.15.81, v1.15.80, v1.15.79, v1.15.78, v1.15.77, v1.15.76, v1.15.75, v1.15.74, v1.15.73, v1.15.72, v1.15.71, v1.15.70, v1.15.69, v1.15.68, v1.15.67, v1.15.66, v1.15.65, v1.15.64, v1.15.63, v1.15.62, v1.15.61, v1.15.60, v1.15.58, v1.15.57, v1.15.56, v1.15.55, v1.15.54, v1.15.53, v1.15.52, v1.15.51, v1.15.50, v1.15.49, v1.15.48, v1.15.47, v1.15.46, v1.15.45)**
+              1. **【延長廣告載入等待上限至 30 秒】**：
+                 - `AdCloserHandler` 將載入等待上限由 `12 ticks`（約 18 秒）調整為 `22 ticks` 且未滿 `30 秒`，避免 `5張 抽1次` 載入較慢時被提早取消。
+              2. **【縮短 `5張抽一次` 載入逾時退避冷卻】**：
+                 - 一般巡邏模式由 `15 分鐘` 縮短為 `2 分鐘`；僅開啟【抽抽樂】或【抽抽樂】＋【每日賓果】專刷模式改為 `20 秒` 短暫冷卻，並將小於 1 分鐘的剩餘時間改以秒數顯示。
+              3. **【逾時日誌補齊 OCR 線索】**：
+                 - 廣告載入逾時紀錄補上觸發來源與前 8 項畫面 OCR 摘要及百分比座標。
               4. **【測試與建置驗證】**：
-                 - 新增 `V1_15_112SimulationTest`（4 項測試），目標範圍單元測試 34 套件 150 項（0 失敗／0 錯誤）、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 145 / versionName 1.15.112，完整保留歷代 APK 與發布紀錄）。
+                 - 新增 `V1_15_113SimulationTest`（4 項測試）並同步更新 `V1_15_101`／`102`／`103` 門檻斷言，目標範圍單元測試 35 套件 154 項（0 失敗／0 錯誤）、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 146 / versionName 1.15.113，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false
 
-      - name: Publish Versioned APK to GitHub Releases (v1.15.112)
+      - name: Publish Versioned APK to GitHub Releases (v1.15.113)
         uses: softprops/action-gh-release@v2
         with:
-            tag_name: v1.15.112
-            name: "散步趣助手 v1.15.112 (修復主畫面與好友頁誤跳瀏覽器及Meta備援關閉)"
+            tag_name: v1.15.113
+            name: "散步趣助手 v1.15.113 (延長廣告載入等待至30秒並縮短五抽退避冷卻)"
             body: |
-              **散步趣助手 v1.15.112 (Run #${{ github.run_number }}) - 修復主畫面與好友頁誤跳瀏覽器及Meta備援關閉**
-              1. **【主畫面日常圖示擴寬 OCR 與跳轉斷路器】**：
-                 - `BingoTask`／`LotteryTask`／`MissionTask` 掃描區擴寬至 `y=24%..66%`，支援同列兄弟標籤對齊並排除「完成任務」等長橫幅；主畫面圖示誤跳瀏覽器時改留於 `IN_GAME_SCAN` 返回，連跳 2 次立即推進下一階段，並修正滑回頂部範圍。
-              2. **【好友頁橫幅廣告綠色按鈕排除與即時略過】**：
-                 - `FriendGiftTask` 新增 `isAdBannerRowCluster` 過濾同列含廣告 CTA 文字的綠色色塊；點擊好友按鈕後跳轉外部瀏覽器或商店即刻加入略過名單。
-              3. **【Meta End Card 精準關閉熱區與強制逃脫】**：
-                 - `AdCloserHandler` 針對 `com.facebook.katana` 優先嘗試 `Meta右上角關閉熱區`（`91.5%, 7.3%`），並於 `超時安全返回鍵` 補傳 `forceEscapeAdPackage = isFacebookAdPkg`。
+              **散步趣助手 v1.15.113 (Run #${{ github.run_number }}) - 延長廣告載入等待至30秒並縮短五抽退避冷卻**
+              1. **【延長廣告載入等待上限至 30 秒】**：
+                 - `AdCloserHandler` 將載入等待上限由 `12 ticks`（約 18 秒）調整為 `22 ticks` 且未滿 `30 秒`，避免 `5張 抽1次` 載入較慢時被提早取消。
+              2. **【縮短 `5張抽一次` 載入逾時退避冷卻】**：
+                 - 一般巡邏模式由 `15 分鐘` 縮短為 `2 分鐘`；僅開啟【抽抽樂】或【抽抽樂】＋【每日賓果】專刷模式改為 `20 秒` 短暫冷卻，並將小於 1 分鐘的剩餘時間改以秒數顯示。
+              3. **【逾時日誌補齊 OCR 線索】**：
+                 - 廣告載入逾時紀錄補上觸發來源與前 8 項畫面 OCR 摘要及百分比座標。
               4. **【測試與建置驗證】**：
-                 - 新增 `V1_15_112SimulationTest`（4 項測試），目標範圍單元測試 34 套件 150 項（0 失敗／0 錯誤）、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 145 / versionName 1.15.112，完整保留歷代 APK 與發布紀錄）。
+                 - 新增 `V1_15_113SimulationTest`（4 項測試）並同步更新 `V1_15_101`／`102`／`103` 門檻斷言，目標範圍單元測試 35 套件 154 項（0 失敗／0 錯誤）、M1/M2/M3 壓力測試與 `:app:assembleRelease` 全數通過（尚未於實體裝置驗證；versionCode 146 / versionName 1.15.113，完整保留歷代 APK 與發布紀錄）。
             files: LineWalkAutoAd.apk
             prerelease: false

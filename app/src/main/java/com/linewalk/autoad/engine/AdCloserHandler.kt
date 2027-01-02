@@ -1010,16 +1010,18 @@ class AdCloserHandler(
         val isAdLoading = !hasAdActuallyShown && ocrRecognizer.isAdLoadingScreen(ocrItems, screenBitmap)
         if (isAdLoading) {
             wasAdLoading = true
+            val nowLoadMs = System.currentTimeMillis()
             if (adLoadStartedAtMs == 0L) {
-                adLoadStartedAtMs = System.currentTimeMillis()
+                adLoadStartedAtMs = nowLoadMs
             }
-            adLoadElapsedSec = ((System.currentTimeMillis() - adLoadStartedAtMs) / 1000L).toInt().coerceAtLeast(0)
+            val adLoadElapsedMs = (nowLoadMs - adLoadStartedAtMs).coerceAtLeast(0L)
+            adLoadElapsedSec = (adLoadElapsedMs / 1000L).toInt()
             adLoadingTicks++
-            // 在容許載入時間 (約 12 個 tick，約 15 秒) 內，靜候廣告緩衝，嚴禁誤按 [取消] 或誤判回到遊戲！
-            if (adLoadingTicks < 12) {
+            // 在容許載入時間 (最多 22 個 tick 且未滿 30 秒) 內靜候廣告緩衝，給予 5張抽一次 充足的廣告載入時間
+            if (adLoadingTicks < AD_LOADING_MAX_TICKS && adLoadElapsedMs < AD_LOADING_MAX_WAIT_MS) {
                 return AdStepResult.AdLoading(adLoadingTicks)
             } else {
-                // 連續超過 12 個 tick 伺服器無回應/無廣告庫存，點擊畫面上的 [取消] 鈕優雅返回遊戲
+                // 連續超過 22 個 tick 或 30 秒伺服器無回應/無廣告庫存，點擊畫面上的 [取消] 鈕優雅返回遊戲
                 wasAdLoading = false
                 adLoadingTicks = 0
                 val cancelBtn = ocrItems.find { item ->
@@ -3122,6 +3124,8 @@ class AdCloserHandler(
 
     companion object {
         private const val TAG = "AdCloserHandler"
+        internal const val AD_LOADING_MAX_TICKS = 22
+        internal const val AD_LOADING_MAX_WAIT_MS = 30_000L
         private val STORE_PILL_OR_SURVEY_OCR_KEYWORDS = listOf(
             "google play", "play store", "play 商店", "play商店",
             "pre-register", "preregister", "預先註冊", "預先登錄", "事前登錄", "預約註冊",

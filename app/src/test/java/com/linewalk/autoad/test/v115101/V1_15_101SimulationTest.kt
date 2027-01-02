@@ -159,9 +159,9 @@ class V1_15_101SimulationTest {
             engine.isLotteryCompleted = false
             handler.onEnterAdMode()
             setHandlerField(handler, "hasAdActuallyShown", false)
-            setHandlerField(handler, "adLoadingTicks", 12)
-            setHandlerField(handler, "adLoadStartedAtMs", System.currentTimeMillis() - 18_500L)
-            setHandlerField(handler, "adStartTimeMs", System.currentTimeMillis() - 19_000L)
+            setHandlerField(handler, "adLoadingTicks", 22)
+            setHandlerField(handler, "adLoadStartedAtMs", System.currentTimeMillis() - 30_500L)
+            setHandlerField(handler, "adStartTimeMs", System.currentTimeMillis() - 31_000L)
 
             val loadingOverLotteryBmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
             val loadingOcr = listOf(

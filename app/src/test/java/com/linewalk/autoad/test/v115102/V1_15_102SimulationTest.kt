@@ -128,14 +128,14 @@ class V1_15_102SimulationTest {
         )
 
         try {
-            // 第 1 次 5張抽一次 逾時：累計計數=1，尚未啟動 15 分鐘冷卻
+            // 第 1 次 5張抽一次 逾時：累計計數=1，尚未啟動退避冷卻
             engine.currentPhase = PatrolPhase.LOTTERY
             engine.isLotteryCompleted = false
             engine.lastLotteryDrawAction = "5張抽一次"
             handler.onEnterAdMode()
             setHandlerField(handler, "hasAdActuallyShown", false)
-            setHandlerField(handler, "adLoadingTicks", 12)
-            setHandlerField(handler, "adLoadStartedAtMs", System.currentTimeMillis() - 18_500L)
+            setHandlerField(handler, "adLoadingTicks", 22)
+            setHandlerField(handler, "adLoadStartedAtMs", System.currentTimeMillis() - 30_500L)
             engine.handleAdWatching(service, bmp, loadingOcr)
 
             assertEquals(1, engine.consecutiveFiveDrawLoadTimeouts)
@@ -143,20 +143,20 @@ class V1_15_102SimulationTest {
             assertTrue(engine.isLotteryCompleted)
             assertNull(engine.lastLotteryDrawAction)
 
-            // 第 2 次 5張抽一次 逾時：連續 2 次，立即啟動 15 分鐘退避冷卻
+            // 第 2 次 5張抽一次 逾時：連續 2 次，立即啟動 2 分鐘退避冷卻（v1.15.113 由 15 分鐘調整為 2 分鐘）
             engine.currentPhase = PatrolPhase.LOTTERY
             engine.isLotteryCompleted = false
             engine.lastLotteryDrawAction = "5張抽一次"
             handler.onEnterAdMode()
             setHandlerField(handler, "hasAdActuallyShown", false)
-            setHandlerField(handler, "adLoadingTicks", 12)
-            setHandlerField(handler, "adLoadStartedAtMs", System.currentTimeMillis() - 18_500L)
+            setHandlerField(handler, "adLoadingTicks", 22)
+            setHandlerField(handler, "adLoadStartedAtMs", System.currentTimeMillis() - 30_500L)
             engine.handleAdWatching(service, bmp, loadingOcr)
 
             assertEquals(2, engine.consecutiveFiveDrawLoadTimeouts)
             assertTrue(
-                "連續 2 次逾時應設定未來 15 分鐘冷卻時間",
-                engine.fiveDrawTimeoutCooldownUntilMs > System.currentTimeMillis() + 10 * 60_000L
+                "連續 2 次逾時應設定未來 2 分鐘冷卻時間",
+                engine.fiveDrawTimeoutCooldownUntilMs > System.currentTimeMillis() + 90_000L
             )
             assertTrue(engine.isLotteryCompleted)
         } finally {

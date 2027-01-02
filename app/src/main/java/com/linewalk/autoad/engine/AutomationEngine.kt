@@ -2444,8 +2444,15 @@ class AutomationEngine private constructor(private val context: Context) {
             else -> rawDrawTarget
         }
         val effectiveDrawTarget = if (candidateDrawTarget != null && candidateDrawTarget.first.contains("5張") && isFiveDrawInTimeoutCooldown) {
-            val remainMin = ((fiveDrawTimeoutCooldownUntilMs - nowForFiveCooldown) / 60_000L).coerceAtLeast(1L)
-            appendLog("[抽獎]【抽抽樂】5張抽一次 仍在載入逾時冷卻中（剩餘約 ${remainMin} 分鐘），略過並結束本輪抽獎")
+            val remainMs = (fiveDrawTimeoutCooldownUntilMs - nowForFiveCooldown).coerceAtLeast(1_000L)
+            val remainText = if (remainMs < 60_000L) {
+                val remainSec = ((remainMs + 999L) / 1000L).coerceAtLeast(1L)
+                "剩餘約 ${remainSec} 秒"
+            } else {
+                val remainMin = (remainMs / 60_000L).coerceAtLeast(1L)
+                "剩餘約 ${remainMin} 分鐘"
+            }
+            appendLog("[抽獎]【抽抽樂】5張抽一次 仍在載入逾時冷卻中（$remainText），略過並結束本輪抽獎")
             currentPhaseEmptyTicks = 3
             null
         } else {
@@ -4269,7 +4276,13 @@ class AutomationEngine private constructor(private val context: Context) {
                 consecutiveWatchdogTimeouts = 0
                 adCloserHandler.clearAdSessionTimer()
                 if (res.label == "廣告載入逾時已取消") {
-                    appendLog("[逾時] 廣告伺服器載入逾時 (超過 18 秒)，已自動取消並返回遊戲！")
+                    val ocrSummary = ocrItems.take(8).joinToString(" ; ") { item ->
+                        val clean = item.text.trim().replace("\n", " ").take(20)
+                        val px = if (sw > 0) (item.bounds.centerX() * 100) / sw else 0
+                        val py = if (sh > 0) (item.bounds.centerY() * 100) / sh else 0
+                        "\"$clean\"@${px}%,${py}%"
+                    }.ifEmpty { "none" }
+                    appendLog("[逾時] 廣告伺服器載入逾時 (超過 30 秒，來源=${lastLotteryDrawAction ?: currentPhase.title})，已自動取消並返回遊戲！| OCR: $ocrSummary")
                     // 若當前在日常子視窗，設定完成旗標並關閉該視窗後推進至下一項目，避免無廣告庫存時持續重試
                     if (bingoTask.isBingoDialogOpen(ocrItems, sh)) {
                         isBingoCompleted = true
@@ -4287,8 +4300,11 @@ class AutomationEngine private constructor(private val context: Context) {
                         if (lastLotteryDrawAction?.contains("5張") == true) {
                             consecutiveFiveDrawLoadTimeouts++
                             if (consecutiveFiveDrawLoadTimeouts >= 2) {
-                                fiveDrawTimeoutCooldownUntilMs = System.currentTimeMillis() + FIVE_DRAW_TIMEOUT_COOLDOWN_MS
-                                appendLog("[逾時] 5張抽一次 連續 $consecutiveFiveDrawLoadTimeouts 次廣告載入逾時，啟動 15 分鐘退避冷卻（期間仍正常檢查 50抽與免費抽）！")
+                                val focusedMode = isFocusedLotteryMode()
+                                val cooldownMs = if (focusedMode) FIVE_DRAW_SOLO_LOTTERY_COOLDOWN_MS else FIVE_DRAW_TIMEOUT_COOLDOWN_MS
+                                fiveDrawTimeoutCooldownUntilMs = System.currentTimeMillis() + cooldownMs
+                                val cooldownDesc = if (focusedMode) "20 秒短暫退避冷卻（專刷模式不長鎖）" else "2 分鐘退避冷卻（期間仍正常檢查 50抽與免費抽）"
+                                appendLog("[逾時] 5張抽一次 連續 $consecutiveFiveDrawLoadTimeouts 次廣告載入逾時，啟動 $cooldownDesc！")
                             }
                         }
                         lastLotteryDrawAction = null
@@ -5089,6 +5105,17 @@ class AutomationEngine private constructor(private val context: Context) {
         _uiStatus.value = _uiStatus.value.copy(recentLogs = emptyList())
     }
 
+    private fun isFocusedLotteryMode(): Boolean {
+        return config.enableLotteryTask &&
+            !config.enableMoveGaugeTask &&
+            !config.enableIdleRewardTask &&
+            !config.enableGachaTask &&
+            !config.enableStepBottleTask &&
+            !config.enableDailyMissionTask &&
+            !config.enableFriendGiftTask &&
+            !config.enableReceiveGiftTask
+    }
+
     companion object {
         const val TAB_STAGNATION_THRESHOLD = 15          // 同一分頁停滯無操作閥值 (15 Tick ~ 7.5s)
         const val NON_MAIN_IDLE_HEARTBEAT_TICKS = 6      // 非主畫面輪詢心跳日誌週期 (6 Tick ~ 3s)
@@ -5102,7 +5129,8 @@ class AutomationEngine private constructor(private val context: Context) {
         internal const val SELF_FG_MAX_RECOVERS_PER_WINDOW = 3
         internal const val SELF_FG_STABLE_GAME_RESET_MS = 10_000L
         internal const val KEEP_SCREEN_WAKELOCK_TIMEOUT_MS = 5 * 60 * 1000L
-        internal const val FIVE_DRAW_TIMEOUT_COOLDOWN_MS = 15 * 60 * 1000L
+        internal const val FIVE_DRAW_TIMEOUT_COOLDOWN_MS = 2 * 60 * 1000L
+        internal const val FIVE_DRAW_SOLO_LOTTERY_COOLDOWN_MS = 20 * 1000L
 
         @Volatile
         private var INSTANCE: AutomationEngine? = null
